@@ -670,6 +670,170 @@ async function liveFlowBoards() {
   } catch { return null; }
 }
 
+/* ==================== 国家队（ETF 份额代理 + 季度持仓底牌） ====================
+   数据来自 team.json，两层口径必须分清（见文件末尾的说明）：
+   - ETF 份额：本系统逐日记录的快照差，快但是代理信号，不等于国家队实锤
+   - 季度持仓：上市公司十大流通股东披露，权威但滞后 1–2 个月
+   北向资金日度净流入自 2024-08-19 起停止披露，本视图不提供该指标。
+   ============================================================================ */
+
+function fmtYiSigned(v, digits = 2) {
+  if (v == null || !Number.isFinite(v)) return '—';
+  return (v > 0 ? '+' : '') + v.toFixed(digits) + ' 亿';
+}
+
+function fmtShares(v) {
+  if (v == null || !Number.isFinite(v)) return '—';
+  return v.toFixed(2) + ' 亿份';
+}
+
+function renderTeamETFs(t) {
+  const items = t?.items || [];
+  if (!items.length) {
+    return `<section class="card"><h3>ETF 份额异动</h3>
+      <p class="src">暂无份额数据。它由 pipeline/national_team.py 逐日记录快照生成，
+        请先跑一次 warmup + score。</p></section>`;
+  }
+  const alerts = t.alerts || [];
+  const alertHtml = alerts.length
+    ? `<p class="talert">${alerts.map((a) => `<b>${a.name}</b> ${a.flag}`
+        + (a.est_yi != null ? ` ${fmtYiSigned(a.est_yi)}` : '')).join(' · ')}</p>`
+    : '<p class="src">今日无显著份额异动（阈值：|日变化| ≥ 10 亿份或 |Z| ≥ 2）。</p>';
+
+  const rows = items.map((x) => {
+    const flag = x.flag
+      ? `<i class="tflag ${x.flag.includes('申购') ? 'up' : 'dn'}">${x.flag}</i>` : '';
+    const split = x.split ? '<i class="tsplit">拆分</i>' : '';
+    const d1cls = yiCls(x.est_yi);
+    // Z 值并入日变化列的小字：390px 移动端塞不下独立第 4 列（实测被裁切）
+    const zTip = x.z == null ? '' : `<em class="tz">Z ${x.z.toFixed(1)}</em>`;
+    return `<div class="trow">
+      <span class="tnm">${x.name}${flag}${split}<em>${x.group || ''}</em></span>
+      <span class="tsh">${fmtShares(x.share_yi)}</span>
+      <span class="td1 ${d1cls}">${fmtYiSigned(x.est_yi)}${zTip}</span>
+    </div>`;
+  }).join('');
+
+  const groups = (t.groups || []).map((g) => `<span class="tgrp">${g.group}
+      <b class="${yiCls(g.est_yi)}">${fmtYiSigned(g.est_yi)}</b></span>`).join('');
+
+  const dayNote = t.days <= 1
+    ? `<p class="src">份额历史正在逐日累积（今日为第 1 天），明天起可看日变化，约一个月后可看 20 日趋势。</p>`
+    : '';
+
+  return `<section class="card">
+    <h3>ETF 份额异动 · ${items.length} 只宽基${t.date ? ` <small>${t.date}</small>` : ''}</h3>
+    ${alertHtml}${dayNote}
+    <div class="thead"><span>ETF</span><span>最新份额</span><span>日变化估算 · Z</span></div>
+    ${rows}
+    ${groups ? `<div class="tgrps">${groups}</div>` : ''}
+    <p class="src">「日变化估算」= 份额日增 × 当日净值，是<b>资金流代理</b>而非国家队实锤。
+      份额数据逐日落盘做差，拆分日已剔除。红色=净申购（流入），绿色=净赎回（流出）。</p>
+  </section>`;
+}
+
+/** 核心9 ETF 净申购柱状 + 上证指数折线（双轴）。SVG 自绘，无外部依赖，离线可用。 */
+function renderTeamNetflow(n) {
+  const s = (n?.series || []).filter((x) => x && x.date);
+  if (!s.length) {
+    return `<section class="card"><h3>核心9 ETF 净申购 · 对照上证</h3>
+      <p class="src">净申购 = 9 只核心宽基（沪深300×4、上证50、中证500、中证1000、
+        创业板、科创50）份额日增 × 净值之和。份额快照今天起步，
+        <b>明天起逐日生成</b>，攒满后可看净申购与指数的背离。
+        这是资金流代理信号，<b>不等于国家队实锤</b>。</p></section>`;
+  }
+  const W = 300, H = 120, PAD = 8;
+  const vals = s.map((x) => Number(x.yi) || 0);
+  const idx = s.map((x) => x.index).filter((x) => Number.isFinite(x));
+  const zero = Math.min(0, ...vals), peak = Math.max(0, ...vals);
+  const span = (peak - zero) || 1;
+  const bw = Math.max(2, (W - 2 * PAD) / s.length * 0.62);
+  const bx = (i) => PAD + (i + 0.5) * (W - 2 * PAD) / s.length;
+  const by = (v) => H - PAD - (v - zero) / span * (H - 2 * PAD);
+
+  const bars = s.map((x, i) => {
+    const v = Number(x.yi) || 0;
+    const y0 = by(0), y1 = by(v);
+    const cls = v >= 0 ? 'up' : 'dn';
+    return `<rect class="tbar ${cls}" x="${(bx(i) - bw / 2).toFixed(1)}"
+      y="${Math.min(y0, y1).toFixed(1)}" width="${bw.toFixed(1)}"
+      height="${Math.max(1, Math.abs(y1 - y0)).toFixed(1)}" rx="1">
+      <title>${x.date} 净申购 ${fmtYi(v, 2)}</title></rect>`;
+  }).join('');
+
+  let line = '';
+  if (idx.length >= 2) {
+    const lo = Math.min(...idx), hi = Math.max(...idx);
+    const ir = (hi - lo) || 1;
+    // 折线顶部留 14px 余量，避免最高点贴边后 stroke 溢出到卡片外
+    const pts = s.map((x, i) => Number.isFinite(x.index)
+      ? `${bx(i).toFixed(1)},${(H - PAD - 6 - (x.index - lo) / ir * (H - 2 * PAD - 20)).toFixed(1)}`
+      : '').filter(Boolean).join(' ');
+    line = `<polyline points="${pts}" fill="none" class="tidxline"/>`;
+  }
+  const total = Number(n?.total_yi);
+  const head = Number.isFinite(total)
+    ? `<p class="tnetbig ${yiCls(total)}">累计 ${fmtYi(total)}</p>` : '';
+
+  return `<section class="card">
+    <h3>核心9 ETF 净申购 · 对照上证 <small>${s.length} 日</small></h3>
+    ${head}
+    <svg class="tnetchart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"
+      role="img" aria-label="核心9ETF逐日净申购柱状图与上证指数折线对照">
+      <line x1="${PAD}" y1="${by(0).toFixed(1)}" x2="${W - PAD}" y2="${by(0).toFixed(1)}"
+        stroke="#3d444d" stroke-width="1" stroke-dasharray="3 3"/>
+      ${bars}${line}
+    </svg>
+    <div class="tnetlegend"><span class="lup">净申购（红）</span><span class="ldn">净赎回（绿）</span>
+      <span class="lidx">上证指数</span></div>
+    <p class="src">${n?.note || ''}</p>
+  </section>`;
+}
+
+function renderTeamHolders(h) {
+  const items = h?.items || [];
+  if (!items.length) {
+    return `<section class="card"><h3>国家队持仓底牌</h3>
+      <p class="src">暂无季度持仓（东财数据中心不可达时降级为空）。</p></section>`;
+  }
+  const cmp = h.prev_date
+    ? `<span class="tcmp">对比 ${h.prev_date}</span>` : '<span class="tcmp">首期无对比基期</span>';
+  const rows = items.map((x) => {
+    const chg = x.chg_yi == null ? '—' : fmtYiSigned(x.chg_yi, 1);
+    const stocks = (x.stocks || []).slice(0, 6).join(' · ');
+    return `<div class="thold">
+      <div class="thh"><b>${x.name}</b><span class="${yiCls(x.chg_yi)}">${chg}</span></div>
+      <div class="thd">持仓 ${x.cap_yi == null ? '—' : x.cap_yi.toFixed(0) + ' 亿'}
+        ${x.prev_cap_yi != null ? `（上期 ${x.prev_cap_yi.toFixed(0)} 亿）` : ''}
+        · 持股 ${x.num ?? '—'} 家${x.prev_num != null ? `（上期 ${x.prev_num} 家）` : ''}</div>
+      ${stocks ? `<div class="ths">重仓：${stocks}</div>` : ''}
+    </div>`;
+  }).join('');
+  return `<section class="card">
+    <h3>国家队持仓底牌 · ${h.report_date} ${cmp}</h3>
+    ${rows}
+    <p class="src">来源：上市公司十大流通股东，<b>滞后 1–2 个月</b>；「国家队」沿用东财
+      HOLDER_TYPE 分类（汇金投资 / 汇金资管 / 证金）。市值为季末时点快照，
+      不能当实时持仓，也不能把十大股东与十大流通股东相加。</p>
+  </section>`;
+}
+
+function renderTeam() {
+  const t = state.team;
+  if (!t) {
+    return `<div class="skel">暂无国家队数据<br>
+      它由 pipeline/national_team.py 生成 team.json，请先跑一次 score</div>`;
+  }
+  const stale = isStale(t.updated) ? ' stale' : '';
+  return renderTeamETFs(t.etf) + renderTeamNetflow(t.netflow) + renderTeamHolders(t.holders)
+    + `<section class="card discipline"><h3>跟踪纪律</h3>
+      <p>· 第 ① 层 ETF 份额异动（快，代理信号）+ 第 ② 层季度持仓（慢，权威底牌）共振才算有效</p>
+      <p>· 北向资金日度净流入自 2024-08-19 起已停止披露，本工作台不提供该指标</p>
+      <p>· 国家队买入不代表市场见底，卖出也不代表行情结束；滞后持仓不能当短线指令</p>
+      <p class="flow-ts ${stale}">更新 ${t.updated || '—'} <i class="ago" id="teamAgo">${agoText(t.updated)}</i></p>
+    </section>`;
+}
+
 /* ==================== 事件日历（宏观 / 政策 / 市场事件） ====================
    数据来自 events.json。每条事件都带 level（3 高 / 2 中 / 1 低）与 src 出处：
    - eastmoney 东财财经日历真实事件表
@@ -841,7 +1005,7 @@ function renderSwingList() {
 
 const state = {
   idx: [], meta: {}, selected: [], current: null, version: '',
-  view: 'score',      // score | market（大盘）| flow（主力资金）| swing | events
+  view: 'score',      // score | market（大盘）| flow（主力资金）| team（国家队）| swing | events
   win: 250,           // 回撤/涨幅的统计窗口（交易日）
   sort: 'dd',         // 回撤列表排序键
   levels: null,       // 大盘关键位（levels.json：均线 + 摆动档位）
@@ -851,6 +1015,7 @@ const state = {
   evLevel: 2,         // 事件优先级下限（默认只看 高 + 中，低优先靠筛选展开）
   flow: null,         // 主力资金（flow.json）
   liveFlow: null,     // 板块资金流的实时值（浏览器直连 clist 折算，可能为 null）
+  team: null,         // 国家队动向（team.json）
 };
 
 async function fetchJSON(path) {
@@ -886,11 +1051,12 @@ async function renderCurrent() {
   $('#lvCard').hidden = state.view !== 'market';
   if (state.view === 'market') paintLevels();
 
-  // 非评分视图（大盘 / 主力资金 / 回撤 / 事件日历）：只重绘自己的内容，
+  // 非评分视图（大盘 / 主力资金 / 国家队 / 回撤 / 事件日历）：只重绘自己的内容，
   // 不加载任何板块详情、不显示自选芯片
   if (state.view !== 'score') {
     $('#chips').hidden = true;
     if (state.view === 'market') { $('#body').innerHTML = ''; return; }
+    if (state.view === 'team') { $('#body').innerHTML = renderTeam(); return; }
     if (state.view === 'flow') {
       // 先渲染后端值（秒出），再尝试换成实时值 —— 换失败了也已经有内容
       $('#body').innerHTML = renderFlow(state.flow, state.liveFlow);
@@ -1027,6 +1193,13 @@ async function boot() {
   } catch {
     state.flow = null;
   }
+
+  // 国家队：缺 team.json 时该视图给出提示，不影响其它视图
+  try {
+    state.team = await fetchJSON(`${DATA}team.json`);
+  } catch {
+    state.team = null;
+  }
   paintTabBadge();
 
   demoBanner(meta);   // 合成演示数据必须显著标注，避免误当真数据
@@ -1038,6 +1211,8 @@ async function boot() {
     if (el) el.textContent = agoText(state.meta?.updated);
     const fl = document.getElementById('flowAgo');
     if (fl) fl.textContent = agoText(state.flow?.updated);
+    const tm = document.getElementById('teamAgo');
+    if (tm) tm.textContent = agoText(state.team?.updated);
   }, 30000);
 
   // 自选要按当前板块宇宙过滤：切换层级（如一级 31 → 二级 127）后，
