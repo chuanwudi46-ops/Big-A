@@ -34,8 +34,14 @@ import sources  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DATA = ROOT / "web" / "data"
-HIST_FP = DATA / "team_etf_hist.parquet"
-HOLD_FP = DATA / "team_holders.parquet"
+# 份额/持仓 parquet 是可重建的原料，必须放进 cache/：
+# 1) .gitignore 已忽略 web/data/cache/，CI 的 git add -A web/data 不会把它提交进 git；
+# 2) daily.yml 的 actions/cache 以 web/data/cache 为 path，跨运行持久化 —— ETF 份额
+#    历史只有逐日累积才能做差，放 DATA 根目录每次 CI 都是全新环境，净申购永远为空。
+CACHE = DATA / "cache"
+CACHE.mkdir(parents=True, exist_ok=True)
+HIST_FP = CACHE / "team_etf_hist.parquet"
+HOLD_FP = CACHE / "team_holders.parquet"
 
 # 核心宽基 ETF：国家队（汇金系）历年增持清单的高频标的。
 # secid 格式：1=上交所，0=深交所。name 仅作兜底，实际展示用接口返回的 f14。
