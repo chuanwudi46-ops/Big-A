@@ -834,6 +834,266 @@ function renderTeam() {
     </section>`;
 }
 
+/* ==================== 估值情绪（FED 溢价 + 六大情绪指标） ====================
+   数据来自 valuation.json（pipeline/valuation.py）。三层口径必须分清：
+   - 情绪指标：盘中每档（约 30 分钟）刷新 —— 成交额、升贴水、波动率本来就是盘中量
+   - 宽基 / 行业估值：T 日盘后刷新 —— 中证、申万、乐咕的 PE 都要等收盘后发布，
+     所以页面上的 asof 出现 T-1 是数据源节奏，不是取数落后
+   - 恐惧贪婪指数：本地合成（5 项近一年分位等权，不含杠杆），非原 App 数值
+   ============================================================================ */
+
+/** 情绪状态：0 极度恐惧 ~ 100 极度贪婪（低=恐惧用绿，高=贪婪用红，沿用 A 股习惯） */
+function valFgState(v) {
+  if (v == null || !Number.isFinite(v)) return ['数据不足', 'mid'];
+  if (v < 20) return ['极度恐惧', 'cold'];
+  if (v < 40) return ['恐惧', 'cold'];
+  if (v < 60) return ['中性', 'mid'];
+  if (v < 80) return ['贪婪', 'hot'];
+  return ['极度贪婪', 'hot'];
+}
+
+/** FED 分位越高越便宜：>70% 低估值（绿）、40~70% 适中、<40% 偏贵（红） */
+function valTag(pct) {
+  if (pct == null || !Number.isFinite(pct)) return '<i class="vt mid">无历史</i>';
+  if (pct >= 70) return '<i class="vt cheap">低估值</i>';
+  if (pct >= 40) return '<i class="vt mid">适中</i>';
+  return '<i class="vt rich">偏贵</i>';
+}
+
+function vFix(v, d = 2) {
+  const n = Number(v);
+  return v == null || !Number.isFinite(n) ? '—' : n.toFixed(d);
+}
+
+/** 迷你走势图：preserveAspectRatio=none 让它随卡片宽度拉伸，高度由 CSS 固定 */
+function valSpark(hist, color) {
+  const d = (hist || []).filter((r) => Number.isFinite(r[1]));
+  if (d.length < 2) return '';
+  const W = 150, H = 38, pt = 3, pb = 3;
+  const vals = d.map((r) => r[1]);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  if (hi === lo) { hi = lo + 1; lo -= 1; }
+  const X = (i) => 2 + (W - 4) * i / (d.length - 1);
+  const Y = (v) => pt + (H - pt - pb) * (1 - (v - lo) / (hi - lo));
+  const path = d.map((r, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(r[1]).toFixed(1)}`).join(' ');
+  return `<svg class="vspark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"
+    role="img" aria-label="近一年走势"><path d="${path}" fill="none"
+    stroke="${color}" stroke-width="1.3" vector-effect="non-scaling-stroke"/></svg>`;
+}
+
+function valFgCard(s) {
+  const fg = (s?.fg || []).filter((p) => Number.isFinite(p[1]));
+  const latest = s?.fg_latest;
+  const [stName, stCls] = valFgState(latest);
+  const hsLast = fg.length ? fg[fg.length - 1][2] : null;
+  if (!fg.length) {
+    return `<section class="card"><h3>恐惧贪婪指数</h3>
+      <p class="src">合成序列生成中：需要至少 60 个交易日的分位样本，逐日累积后自动出现。
+        当前六项指标已可单独查看。</p></section>`;
+  }
+  const W = 340, H = 150, pl = 22, pr = 34, pt = 10, pb = 18;
+  const X = (i) => pl + (W - pl - pr) * i / Math.max(1, fg.length - 1);
+  const Y = (v) => pt + (H - pt - pb) * (1 - clamp(v, 0, 100) / 100);
+  const hs = fg.map((p) => p[2]).filter(Number.isFinite);
+  const hlo = Math.min(...hs), hhi = Math.max(...hs);
+  const hpad = (hhi - hlo) * 0.08 || 1;
+  const Yh = (v) => pt + (H - pt - pb) * (1 - (v - (hlo - hpad)) / (hhi - hlo + 2 * hpad));
+
+  let g = '';
+  // 恐惧 / 贪婪两端加淡色带：一眼看出当前处在哪一侧
+  g += `<rect x="${pl}" y="${Y(20).toFixed(1)}" width="${W - pl - pr}"
+    height="${(Y(0) - Y(20)).toFixed(1)}" fill="#3fb950" opacity="0.07"/>`;
+  g += `<rect x="${pl}" y="${Y(100).toFixed(1)}" width="${W - pl - pr}"
+    height="${(Y(80) - Y(100)).toFixed(1)}" fill="#f05a5a" opacity="0.07"/>`;
+  for (const v of [0, 20, 40, 60, 80, 100]) {
+    const y = Y(v);
+    g += `<line x1="${pl}" y1="${y.toFixed(1)}" x2="${W - pr}" y2="${y.toFixed(1)}"
+      stroke="#252b33" stroke-width="1"/>`;
+    g += `<text x="${pl - 3}" y="${(y + 3).toFixed(1)}" fill="#6e7681" font-size="8"
+      text-anchor="end">${v}</text>`;
+  }
+  const p1 = fg.map((p, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(' ');
+  const p2 = fg.map((p, i) => Number.isFinite(p[2])
+    ? `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Yh(p[2]).toFixed(1)}` : '').filter(Boolean).join(' ');
+  g += `<path d="${p1} L${X(fg.length - 1).toFixed(1)},${H - pb} L${pl},${H - pb} Z"
+    fill="#f05a5a" opacity="0.07"/>`;
+  g += `<path d="${p2}" fill="none" stroke="#9aa4b2" stroke-width="1.1"/>`;
+  g += `<path d="${p1}" fill="none" stroke="#f05a5a" stroke-width="1.7"/>`;
+  g += `<circle cx="${X(fg.length - 1).toFixed(1)}" cy="${Y(latest).toFixed(1)}" r="2.6"
+    fill="#f05a5a"/>`;
+  g += `<text x="${W - pr + 4}" y="${(Yh(hhi) + 3).toFixed(1)}" fill="#6e7681"
+    font-size="8">${vFix(hhi, 0)}</text>`;
+  g += `<text x="${W - pr + 4}" y="${(Yh(hlo) + 3).toFixed(1)}" fill="#6e7681"
+    font-size="8">${vFix(hlo, 0)}</text>`;
+  g += `<text x="${pl}" y="${H - 4}" fill="#6e7681" font-size="8">${fg[0][0]}</text>`;
+  g += `<text x="${W - pr}" y="${H - 4}" fill="#6e7681" font-size="8"
+    text-anchor="end">${fg[fg.length - 1][0]}</text>`;
+
+  return `<section class="card">
+    <h3>恐惧贪婪指数 <small>本地合成口径</small></h3>
+    <div class="vhero">
+      <div><div class="vbig ${stCls}">${vFix(latest, 1)}</div>
+        <div class="vsub">${stName}</div></div>
+      <div><div class="vbig">${vFix(hsLast, 0)}</div>
+        <div class="vsub">沪深300</div></div>
+      <div><div class="vbig">${fg.length}</div>
+        <div class="vsub">样本天数</div></div>
+    </div>
+    <svg class="vchart" viewBox="0 0 ${W} ${H}" role="img"
+      aria-label="恐惧贪婪指数与沪深300对照曲线">${g}</svg>
+    <div class="vlegend"><span class="l1">合成指数（左轴 0~100）</span>
+      <span class="l2">沪深300（右轴）</span></div>
+    <p class="src">${s?.note || ''} 5 项指标为波动率、成交量、股价强度、升贴水率、避险天堂。
+      沪深300 折线用右轴，与指数涨跌直接对照。</p>
+  </section>`;
+}
+
+function valSentCard(s) {
+  const items = s?.items || [];
+  if (!items.length) {
+    return `<section class="card"><h3>六大情绪指标</h3>
+      <p class="src">暂无数据：pipeline/valuation.py 在 score 档刷新，接口全部失败时会降级为空。</p></section>`;
+  }
+  const color = { vol: '#58a6ff', volume: '#f05a5a', strength: '#f05a5a',
+                  basis: '#58a6ff', safe: '#d29922', leverage: '#3fb950' };
+  const cells = items.map((it) => {
+    const ref = it.ref != null ? `<span class="vref">基准 ${vFix(it.ref, 0)}</span>` : '';
+    const stCls = /极低|较低/.test(it.s1 || '') ? 'cold'
+      : /极高|较高/.test(it.s1 || '') ? 'hot' : 'mid';
+    return `<div class="vcell">
+      <div class="vct">${it.name}</div>
+      <div class="vcv">${vFix(it.value, 2)}<em>${it.unit || ''}</em></div>
+      ${valSpark(it.hist, color[it.key] || '#f05a5a')}
+      <div class="vcf"><i class="vt ${stCls}">${it.s1 || '—'}</i>${ref}</div>
+      <div class="vcd">${it.asof || '—'}</div>
+    </div>`;
+  }).join('');
+  return `<section class="card">
+    <h3>六大情绪指标 <small>近一年走势</small></h3>
+    <div class="vgrid">${cells}</div>
+    <p class="src">数值越高不代表「好」：波动率、升贴水、避险天堂按各自方向解读。
+      每格右下角为该指标自身的日期，盘中档与 T+1 档会不同（两融、期权风险指标为 T+1）。</p>
+  </section>`;
+}
+
+function valIndustryCard(v) {
+  const rows = v?.industries || [];
+  if (!rows.length) {
+    return `<section class="card"><h3>行业板块估值</h3>
+      <p class="src">暂无申万一级行业估值（接口不可达时降级为空，收盘档会自动补齐）。</p></section>`;
+  }
+  const body = rows.map((x) => `<div class="vrow">
+    <span class="vnm">${x.name}<em>PE ${vFix(x.pe, 1)} · PB ${vFix(x.pb, 1)}</em></span>
+    <span class="vnum"><b>${vFix(x.fed_pct, 1)}%</b><em>FED ${vFix(x.fed, 2)}%</em></span>
+    <span class="vtc">${valTag(x.fed_pct)}</span>
+  </div>`).join('');
+  return `<section class="card">
+    <h3>行业板块估值榜 <small>申万一级 · ${rows.length} 个</small></h3>
+    <div class="vhead"><span>行业</span><span>FED 分位</span><span>评级</span></div>
+    ${body}
+    <p class="src">FED = 1/PE − 10 年国债收益率；分位越高越便宜，按分位升序（越靠前越贵）。
+      分位为近 3 年周度口径（${rows[0]?.n || '—'} 周/行业），与原 App 的 10 年日度不同，数值不可直接对比。
+      数据日 ${rows[0]?.date || '—'}。</p>
+  </section>`;
+}
+
+function valWideCard(v) {
+  const rows = (v?.wide || []).filter((x) => x.pe != null);
+  if (!rows.length) return '';
+  const body = rows.map((x) => `<div class="vrow">
+    <span class="vnm">${x.label}<em>PE ${vFix(x.pe, 2)}${x.dv != null ? ` · 股息 ${vFix(x.dv, 2)}%` : ''}</em></span>
+    <span class="vnum"><b>${vFix(x.fed_pct, 1)}%</b><em>FED ${vFix(x.fed, 2)}%</em></span>
+    <span class="vtc">${valTag(x.fed_pct)}</span>
+  </div>`).join('');
+  return `<section class="card">
+    <h3>宽基 FED 溢价 <small>10Y 国债 ${vFix(v.bond10_latest, 3)}%</small></h3>
+    <div class="vhead"><span>指数</span><span>FED 分位</span><span>评级</span></div>
+    ${body}
+    <p class="src">FED = 1/PE × 100% − 10 年期国债收益率（${v.bond10_date || '—'}）；
+      分位为近 10 年序列占比，越高越便宜。PE 为滚动市盈率（日频推算，与分位同源），
+      股息率取中证指数官方最新一期。</p>
+  </section>`;
+}
+
+/** PE 分位走势：纵轴以 20~80% 分位带为中心缩放，让区间看得清（极值会裁切） */
+function valPeCard(v) {
+  const names = Object.keys(v?.hist || {}).filter((k) => (v.hist[k] || []).length > 2);
+  if (!names.length) return '';
+  const sel = names.includes(state.valIdx) ? state.valIdx : names[0];
+  const chips = names.map((n) => `<button data-vi="${n}"
+    class="${n === sel ? 'on' : ''}">${n.replace('中证', '')}</button>`).join('');
+  // 历史是 [date, pe] 二元数组（后端已裁到近 10 年）：数组比对象省 60% 体积，
+  // 而这个文件每天要重写十几遍
+  const data = v.hist[sel];
+  if (data.length < 3) return '';
+  const W = 340, H = 190, pl = 26, pr = 8, pt = 12, pb = 16;
+  const pes = data.map((x) => x[1]).slice().sort((a, b) => a - b);
+  const q = (p) => pes[Math.min(pes.length - 1, Math.floor(pes.length * p))];
+  const q20 = q(0.2), q80 = q(0.8);
+  const bandW = Math.max(q80 - q20, 0.01);
+  let lo = Math.max(0, q20 - bandW * 0.3);
+  let hi = q80 + bandW * 0.3;
+  if (hi <= lo) { lo = pes[0] * 0.9; hi = pes[pes.length - 1] * 1.1; }
+  const X = (i) => pl + (W - pl - pr) * i / Math.max(1, data.length - 1);
+  const Y = (val) => pt + (H - pt - pb) * (1 - clamp((val - lo) / (hi - lo), 0, 1));
+  const clip = `vpe-${sel}`;
+  let g = `<defs><clipPath id="${clip}"><rect x="${pl}" y="${pt}"
+    width="${W - pl - pr}" height="${H - pt - pb}"/></clipPath></defs>`;
+  g += `<rect x="${pl}" y="${Y(q80).toFixed(1)}" width="${W - pl - pr}"
+    height="${Math.max(1, Y(q20) - Y(q80)).toFixed(1)}" fill="#58a6ff" opacity="0.14"/>`;
+  for (const [val, txt, ky] of [[q(0.95), '95%', 0], [q80, '80%', 1], [q(0.5), '50%', 0],
+                                [q20, '20%', 1], [q(0.05), '5%', 0]]) {
+    if (val < lo || val > hi) continue;
+    const y = Y(val);
+    g += `<line x1="${pl}" y1="${y.toFixed(1)}" x2="${W - pr}" y2="${y.toFixed(1)}"
+      stroke="${ky ? '#7da9d8' : '#3d444d'}" stroke-width="${ky ? 0.9 : 0.6}"
+      ${ky ? 'stroke-dasharray="3 3"' : ''}/>`;
+    g += `<text x="${pl - 3}" y="${(y + 3).toFixed(1)}" fill="#7d8791" font-size="8"
+      text-anchor="end">${vFix(val, 1)}</text>`;
+  }
+  const line = data.map((x, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(x[1]).toFixed(1)}`).join(' ');
+  g += `<g clip-path="url(#${clip})"><path d="${line}" fill="none" stroke="#f05a5a"
+    stroke-width="1.5" stroke-linejoin="round"/></g>`;
+  const cur = data[data.length - 1];
+  g += `<circle cx="${X(data.length - 1).toFixed(1)}" cy="${Y(cur[1]).toFixed(1)}" r="2.6"
+    fill="#58a6ff"/>`;
+  g += `<text x="${pl}" y="${H - 4}" fill="#6e7681" font-size="8">${data[0][0]}</text>`;
+  g += `<text x="${W - pr}" y="${H - 4}" fill="#6e7681" font-size="8"
+    text-anchor="end">${cur[0]}</text>`;
+  const cover = Math.round((q80 - q20) / (hi - lo) * 100);
+
+  return `<section class="card">
+    <h3>PE 分位走势 <small>${sel} · 最新 PE ${vFix(cur[1], 2)}</small></h3>
+    <div class="seg wrap vseg" id="valIdxSeg">${chips}</div>
+    <svg class="vchart" viewBox="0 0 ${W} ${H}" role="img"
+      aria-label="${sel} PE 历史走势与 20 至 80 分位带">${g}</svg>
+    <div class="vlegend"><span class="l3">20~80% 分位带（占图高 ${cover}%）</span>
+      <span class="l1">周度 PE</span></div>
+    <p class="src">蓝带为近 10 年 PE 的 20%~80% 分位区间，纵轴以此为中心上下各扩 30% 带宽，
+      超出边界的极值已裁切 —— 这是为了看清区间，不是数据变化。周度采样，约 ${data.length} 点。</p>
+  </section>`;
+}
+
+function renderValuation() {
+  const v = state.val;
+  if (!v) {
+    return `<div class="skel">暂无估值数据<br>
+      它由 pipeline/valuation.py 生成 valuation.json，请先跑一次 score 或 val</div>`;
+  }
+  const stale = isStale(v.updated) ? ' stale' : '';
+  const mode = v.mode === 'full' ? '完整档' : '情绪档';
+  return valFgCard(v.sentiment) + valSentCard(v.sentiment) + valIndustryCard(v)
+    + valWideCard(v) + valPeCard(v)
+    + `<section class="card discipline"><h3>口径与刷新节奏</h3>
+      <p>· 情绪指标（波动率 / 成交额 / 股价强度 / 升贴水 / 避险天堂 / 杠杆）盘中每 30 分钟刷新</p>
+      <p>· 宽基与申万行业 PE 在收盘档与 17:10 盘后档刷新 —— 这些源的 T 日数据要盘后才发布</p>
+      <p>· 恐惧贪婪指数为本地合成（5 项近一年分位等权），<b>不是原 App 的数值</b>，不可直接对比</p>
+      <p>· FED 分位越高越便宜；分位只是区间位置，不代表涨跌方向</p>
+      <p class="flow-ts ${stale}">更新 ${v.updated || '—'} · ${mode}
+        <i class="ago" id="valAgo">${agoText(v.updated)}</i></p>
+    </section>`;
+}
+
 /* ==================== 事件日历（宏观 / 政策 / 市场事件） ====================
    数据来自 events.json。每条事件都带 level（3 高 / 2 中 / 1 低）与 src 出处：
    - eastmoney 东财财经日历真实事件表
@@ -1016,6 +1276,8 @@ const state = {
   flow: null,         // 主力资金（flow.json）
   liveFlow: null,     // 板块资金流的实时值（浏览器直连 clist 折算，可能为 null）
   team: null,         // 国家队动向（team.json）
+  val: null,          // 估值与情绪（valuation.json）
+  valIdx: '沪深300',  // PE 分位走势当前查看的宽基
 };
 
 async function fetchJSON(path) {
@@ -1057,6 +1319,7 @@ async function renderCurrent() {
     $('#chips').hidden = true;
     if (state.view === 'market') { $('#body').innerHTML = ''; return; }
     if (state.view === 'team') { $('#body').innerHTML = renderTeam(); return; }
+    if (state.view === 'val') { $('#body').innerHTML = renderValuation(); return; }
     if (state.view === 'flow') {
       // 先渲染后端值（秒出），再尝试换成实时值 —— 换失败了也已经有内容
       $('#body').innerHTML = renderFlow(state.flow, state.liveFlow);
@@ -1200,6 +1463,13 @@ async function boot() {
   } catch {
     state.team = null;
   }
+
+  // 估值情绪：同样允许失败（缺 valuation.json 时该视图给出提示）
+  try {
+    state.val = await fetchJSON(`${DATA}valuation.json`);
+  } catch {
+    state.val = null;
+  }
   paintTabBadge();
 
   demoBanner(meta);   // 合成演示数据必须显著标注，避免误当真数据
@@ -1213,6 +1483,8 @@ async function boot() {
     if (fl) fl.textContent = agoText(state.flow?.updated);
     const tm = document.getElementById('teamAgo');
     if (tm) tm.textContent = agoText(state.team?.updated);
+    const va = document.getElementById('valAgo');
+    if (va) va.textContent = agoText(state.val?.updated);
   }, 30000);
 
   // 自选要按当前板块宇宙过滤：切换层级（如一级 31 → 二级 127）后，
@@ -1254,6 +1526,8 @@ async function boot() {
     if (s) { state.sort = s.dataset.s; renderCurrent(); return; }
     const c = e.target.closest('#evCatSeg button');
     if (c) { state.evCat = c.dataset.c; renderCurrent(); return; }
+    const vi = e.target.closest('#valIdxSeg button');
+    if (vi) { state.valIdx = vi.dataset.vi; renderCurrent(); return; }
     const l = e.target.closest('#evLvSeg button');
     if (l) { state.evLevel = Number(l.dataset.l); renderCurrent(); return; }
     const row = e.target.closest('.srow');
