@@ -29,11 +29,13 @@ on:
   workflow_dispatch:
     inputs:
       stage:
-        description: "warmup | score | close"
+        description: "warmup | score | close | deploy"
         required: true
         default: "score"
         type: choice
-        options: [warmup, score, close]
+        # deploy：只重新发布 web/ 静态文件，不跑 pipeline。用于前端改动后立即可见，
+        # 避免行情接口限流时「前端修好了却发不出去」，也不必等下一档 cron。
+        options: [warmup, score, close, deploy]
 
 permissions:
   contents: write
@@ -90,11 +92,14 @@ jobs:
           echo "resolved stage: $st"
 
       - name: Run pipeline
+        # deploy 档只发布现有 web/ 产物，不抓数据（行情限流时前端改动也能立即上线）
+        if: steps.s.outputs.stage != 'deploy'
         env:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
         run: python pipeline/main.py --stage ${{ steps.s.outputs.stage }}
 
       - name: Commit data artifacts
+        if: steps.s.outputs.stage != 'deploy'
         run: |
           git config user.name  "workbench-bot"
           git config user.email "bot@users.noreply.github.com"
