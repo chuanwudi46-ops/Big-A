@@ -26,16 +26,21 @@ on:
     - cron: "35 6 * * 1-5"    # 14:35
     - cron: "5 7 * * 1-5"     # 15:05 收盘价已定
     - cron: "35 7 * * 1-5"    # 15:35 收盘复核 + 当天唯一一份归档
+    # 盘后估值补档：中证 / 申万 / 乐咕的 T 日 PE 与交易所两融都要 16:00 之后才发布，
+    # 15:35 那档只能拿到 T-1 —— 这是「估值数据总差一天」的根因。17:10 再跑一次 full，
+    # 只刷估值不重跑评分，成本约 30 秒（增量缓存）。
+    - cron: "10 9 * * 1-5"    # 17:10 盘后估值补档
   workflow_dispatch:
     inputs:
       stage:
-        description: "warmup | score | close | deploy"
+        description: "warmup | score | close | val | deploy"
         required: true
         default: "score"
         type: choice
         # deploy：只重新发布 web/ 静态文件，不跑 pipeline。用于前端改动后立即可见，
         # 避免行情接口限流时「前端修好了却发不出去」，也不必等下一档 cron。
-        options: [warmup, score, close, deploy]
+        # val：只刷估值情绪（valuation.json），可在任意时点手动补数据。
+        options: [warmup, score, close, val, deploy]
 
 permissions:
   contents: write
@@ -85,6 +90,7 @@ jobs:
             case "${{ github.event.schedule }}" in
               "10 1 * * 1-5") st=warmup ;;
               "35 7 * * 1-5") st=close  ;;
+              "10 9 * * 1-5") st=val    ;;
               *)              st=score  ;;
             esac
           fi
