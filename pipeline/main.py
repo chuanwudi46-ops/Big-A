@@ -36,9 +36,11 @@ import factors as F          # noqa: E402
 import flow                  # noqa: E402
 import levels                # noqa: E402
 import macro as M            # noqa: E402
+import national_team as NT   # noqa: E402
 import score as S            # noqa: E402
 import sources               # noqa: E402
 import swing                 # noqa: E402
+import valuation as VAL      # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CFG = pathlib.Path(__file__).resolve().parent / "config"
@@ -192,6 +194,12 @@ def stage_warmup(w: dict, meta: dict, rebuild_map: bool = False) -> None:
     # ---- 个股 → 板块 映射（筹码归属基础）
     chips.build_map(meta["boards"], force=rebuild_map)
 
+    # ---- 国家队季度持仓（一天试一次：报告期季更，抓取要翻 datacenter 报表）
+    try:
+        NT.refresh_holders()
+    except Exception as e:  # noqa: BLE001
+        print(f"[warn] national team holders: {str(e)[:110]}")
+
     # ---- 交易日历
     M.trade_calendar(refresh=True)
 
@@ -228,7 +236,8 @@ def _prefetch_cons(boards: list[dict]) -> dict[str, pd.DataFrame]:
     return out
 
 
-def stage_score(w: dict, meta: dict, full_archive: bool = False) -> None:
+def stage_score(w: dict, meta: dict, full_archive: bool = False,
+                val_full: bool = False) -> None:
     # 北京时间（绝不能用 dt.datetime.now()：CI runner 是 UTC，会把 15:43 写成 07:43，
     # 并让下面的盘中判定恒为真 —— 见 clock.py）
     now = clock.now()
@@ -474,6 +483,31 @@ def stage_score(w: dict, meta: dict, full_archive: bool = False) -> None:
     except Exception as e:  # noqa: BLE001
         print(f"[warn] flow: {str(e)[:140]}")
 
+    # ---- 国家队动向（ETF 份额日频代理 + 季度持仓底牌）
+    # 份额是逐日累积的快照差：盘中每次 score 覆盖当天那份，收盘那次即最终值。
+    # 整块失败只让这个视图空着，绝不阻断评分主流程（与 flow/events 同款降级）。
+    try:
+        NT.refresh_etf_hist()
+        team = NT.build(refresh=False)
+        _dump(DATA / "team.json", team)
+        print(f"[score] 国家队 ETF {len(team['etf']['items'])} 只 / "
+              f"{team['etf']['days']} 天历史 / 异动 {len(team['etf']['alerts'])} 条"
+              f"｜持仓 {team['holders']['report_date']} "
+              f"{len(team['holders']['items'])} 家")
+    except Exception as e:  # noqa: BLE001
+        print(f"[warn] national team: {str(e)[:140]}")
+
+    # ---- 估值与情绪（valuation.py）
+    # 分两档：盘中只刷情绪（成交额/升贴水/波动率都是盘中量，10~20 秒）；
+    # 行业与宽基 PE 是 T 日盘后才有，放在 close 与盘后 val 档，避免每 30 分钟白跑 90 秒。
+    try:
+        v = VAL.build(full=val_full)
+        print(f"[score] 估值情绪 {v['mode']} 档｜宽基 {len(v['wide'])} 行业 "
+              f"{len(v['industries'])} 情绪 {len(v['sentiment']['items'])} "
+              f"合成 {v['sentiment']['fg_latest']}")
+    except Exception as e:  # noqa: BLE001
+        print(f"[warn] valuation: {str(e)[:140]}")
+
     # ---- 归档策略（weights.yaml 的 archive 段）
     # 为什么默认「只在 close 阶段归档」：整份快照约 200 KB/次，而盘中已改成每 30 分钟
     # 跑一次 —— 每次都归档的话一年要往 git 里堆约 640 MB。但 backtest.load_snapshots
@@ -541,11 +575,29 @@ def stage_close(w: dict, meta: dict, rebuild_map: bool = False) -> None:
     `archive.mode`）：盘中 30 分钟一跑都只刷新发布数据，不再写整份快照。
     """
     stage_warmup(w, meta, rebuild_map=rebuild_map)
-    stage_score(w, meta, full_archive=True)
+    stage_score(w, meta, full_archive=True, val_full=True)
+
+
+# ------------------------------------------------------------------- 盘后估值
+def stage_val(w: dict | None = None, meta: dict | None = None) -> None:
+    """17:10 盘后估值补档：只刷估值，不重跑评分、不归档。
+
+    为什么单独一档：中证/申万/乐咕的 T 日 PE 与交易所两融都在盘后 16:00 之后才发布，
+    15:35 的 close 档往往只能拿到 T-1 —— 这正是「估值数据总是差一天」的根因。
+    盘后再跑一次 full 档把当日补齐，成本约 30 秒（增量），比等次日划算得多。
+    """
+    try:
+        v = VAL.build(full=True)
+        print(f"[val] 盘后估值 {v['updated']}｜10Y={v['bond10_latest']}"
+              f"｜行业 {len(v['industries'])}｜情绪 {len(v['sentiment']['items'])}"
+              f"｜合成 {v['sentiment']['fg_latest']}")
+    except Exception as e:  # noqa: BLE001
+        print(f"[warn] 盘后估值: {str(e)[:140]}")
 
 
 # ------------------------------------------------------------------ main
-STAGES = {"warmup": stage_warmup, "score": stage_score, "close": stage_close}
+STAGES = {"warmup": stage_warmup, "score": stage_score, "close": stage_close,
+          "val": stage_val}
 
 
 def main() -> int:
