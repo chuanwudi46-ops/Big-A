@@ -243,6 +243,54 @@ if (!fs.existsSync(flowFp)) {
     '传入实时值时改用实时值渲染并标注「实时」');
 }
 
+/* ---------- 2d. 国家队（team.json，2026-12-08 新增） ---------- */
+const teamFp = path.join(DATA, 'team.json');
+if (!fs.existsSync(teamFp)) {
+  console.log('! 缺少 web/data/team.json，跳过（先跑一次 score）');
+} else {
+  const team = JSON.parse(fs.readFileSync(teamFp, 'utf8'));
+  ctx.__team = team;
+  vm.runInContext('state.team = __team;', ctx);
+
+  ok(Array.isArray(team.etf?.items) && team.etf.items.length > 0,
+    'team.json 含 ETF 份额列表', `${team.etf.items?.length} 只`);
+  const badETF = (team.etf.items || []).find((x) => !x.code || !x.name
+    || (x.share_yi != null && !Number.isFinite(x.share_yi)));
+  ok(!badETF, '每条 ETF 都有 code/name 且份额为有限数',
+    badETF ? JSON.stringify(badETF).slice(0, 90) : '');
+  ok(typeof team.etf?.days === 'number' && team.etf.days >= 1,
+    'ETF 份额历史天数有效', `${team.etf?.days} 天`);
+  ok(Array.isArray(team.holders?.items), 'team.json 含国家队季度持仓列表');
+
+  const html = vm.runInContext('renderTeam()', ctx);
+  ok(html.includes('国家队') || html.includes('ETF 份额'), '国家队视图已渲染');
+  const wantRows = (team.etf.items || []).length;
+  const gotRows = (html.match(/class="trow"/g) || []).length;
+  ok(gotRows === wantRows, 'ETF 行数与数据一致', `${gotRows} 行 / ${wantRows} 只`);
+  for (const x of (team.etf.items || []).slice(0, 3)) {
+    ok(html.includes(x.name), `ETF「${x.name}」渲染进页面`);
+  }
+  for (const x of (team.holders.items || []).slice(0, 3)) {
+    ok(html.includes(x.name), `国家队「${x.name}」渲染进页面`);
+  }
+  // 首日没有变化值时必须明说「正在累积」，不能画一张看着像信号的空榜
+  if ((team.etf?.days || 0) <= 1) {
+    ok(html.includes('正在逐日累积'), '份额历史仅 1 天时明确提示累积中');
+  }
+  ok(!!team.netflow && Array.isArray(team.netflow.series),
+    'team.json 含核心9净申购序列');
+  if ((team.netflow?.series || []).length) {
+    const nbars = (html.match(/class="tbar /g) || []).length;
+    ok(nbars === team.netflow.series.length,
+      '净申购柱数与序列天数一致', `${nbars} / ${team.netflow.series.length}`);
+    ok(html.includes('tnetchart'), '净申购对照图 SVG 已渲染');
+  } else {
+    ok(html.includes('明天起逐日生成'), '净申购无历史时显示等待累积占位');
+  }
+  ok(html.includes('不等于国家队实锤'), '净申购图带代理信号免责标注');
+  ok(!/NaN|undefined/.test(html), '国家队视图无 NaN / undefined 泄漏');
+}
+
 /* ---------- 3. 回撤 / 涨幅列表 ---------- */
 const idxFp = path.join(DATA, 'index.json');
 if (!fs.existsSync(idxFp)) {
