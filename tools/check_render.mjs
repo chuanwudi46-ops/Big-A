@@ -291,6 +291,61 @@ if (!fs.existsSync(teamFp)) {
   ok(!/NaN|undefined/.test(html), '国家队视图无 NaN / undefined 泄漏');
 }
 
+/* ---------- 2e. 估值情绪（valuation.json，2026-12-08 新增） ---------- */
+const valFp = path.join(DATA, 'valuation.json');
+if (!fs.existsSync(valFp)) {
+  console.log('! 缺少 web/data/valuation.json，跳过（先跑一次 score 或 val）');
+} else {
+  const val = JSON.parse(fs.readFileSync(valFp, 'utf8'));
+  ctx.__val = val;
+  vm.runInContext('state.val = __val; state.valIdx = "沪深300";', ctx);
+
+  ok(Array.isArray(val.sentiment?.items) && val.sentiment.items.length >= 5,
+    'valuation.json 含六项情绪指标', `${val.sentiment?.items?.length} 项`);
+  const badItem = (val.sentiment.items || []).find((x) => !x.key || !x.name
+    || x.value == null || !Array.isArray(x.hist));
+  ok(!badItem, '情绪指标字段完整（key/name/value/hist）',
+    badItem ? badItem.key : '');
+
+  // 指标日期必须接近今天：情绪是盘中刷新，若整块停在几天前说明调度没跑
+  const asofs = (val.sentiment.items || []).map((x) => x.asof).filter(Boolean).sort();
+  const newest = asofs[asofs.length - 1];
+  const gapDays = newest
+    ? Math.round((Date.now() - new Date(newest + 'T00:00:00+08:00').getTime()) / 86400000)
+    : 999;
+  ok(gapDays <= 5, '情绪指标最新日期在 5 天内（调度有效）', `${newest} / 差 ${gapDays} 天`);
+
+  ok((val.wide || []).length >= 5, '宽基 FED 表齐全', `${(val.wide || []).length} 个指数`);
+  ok((val.industries || []).length >= 25, '申万一级行业估值齐全',
+    `${(val.industries || []).length} 个行业`);
+  const badInd = (val.industries || []).find((x) => !x.name || x.fed_pct == null);
+  ok(!badInd, '行业行都有 FED 分位', badInd ? badInd.name : '');
+  // 分位必须按升序排：页面说明是「越靠前越贵」
+  const pcts = (val.industries || []).map((x) => x.fed_pct).filter((x) => x != null);
+  const sortedAsc = pcts.every((v, i) => i === 0 || pcts[i - 1] <= v);
+  ok(sortedAsc, '行业榜按 FED 分位升序');
+
+  const html = vm.runInContext('renderValuation()', ctx);
+  ok(html.includes('恐惧贪婪指数'), '估值视图渲染恐惧贪婪卡');
+  ok(html.includes('六大情绪指标'), '估值视图渲染六指标卡');
+  ok(html.includes('行业板块估值榜'), '估值视图渲染行业榜');
+  ok(html.includes('宽基 FED 溢价'), '估值视图渲染宽基 FED 表');
+
+  const ncell = (html.match(/class="vcell"/g) || []).length;
+  ok(ncell === (val.sentiment.items || []).length,
+    '情绪指标卡片数与数据一致', `${ncell} / ${val.sentiment.items.length}`);
+  const nrow = (html.match(/class="vrow"/g) || []).length;
+  const wantRow = (val.industries || []).length + (val.wide || []).filter((x) => x.pe != null).length;
+  ok(nrow === wantRow, '行业+宽基行数与数据一致', `${nrow} / ${wantRow}`);
+
+  // 防回归：估值榜曾经因为「高分位标红」把便宜标成贵，颜色语义必须留在标签类名里
+  const cheapRow = (val.industries || []).find((x) => x.fed_pct >= 70);
+  if (cheapRow) ok(html.includes('vt cheap'), '高分位（便宜）用绿标签');
+  ok(html.includes('id="valIdxSeg"'), 'PE 分位图的指数切换控件已渲染');
+  ok(html.includes('分位带'), 'PE 分位带图例已渲染');
+  ok(!/NaN|undefined/.test(html), '估值视图无 NaN / undefined 泄漏');
+}
+
 /* ---------- 3. 回撤 / 涨幅列表 ---------- */
 const idxFp = path.join(DATA, 'index.json');
 if (!fs.existsSync(idxFp)) {
