@@ -325,18 +325,34 @@ if (!fs.existsSync(valFp)) {
   const sortedAsc = pcts.every((v, i) => i === 0 || pcts[i - 1] <= v);
   ok(sortedAsc, '行业榜按 FED 分位升序');
 
+  // 行业走势：每行的迷你曲线靠「共享日期轴 + 各行业数值数组」渲染，
+  // 轴与序列长度必须对齐，否则曲线会错位成锯齿
+  const ih = val.ind_hist || {};
+  ok(Array.isArray(ih.d) && ih.d.length >= 20, '行业走势轴长度足够',
+    `${(ih.d || []).length} 周`);
+  const badSeries = Object.entries(ih.s || {}).find(([, v]) => !Array.isArray(v)
+    || v.length !== (ih.d || []).length);
+  ok(!badSeries, '每个行业的走势长度与日期轴一致',
+    badSeries ? `${badSeries[0]} ${badSeries[1]?.length}` : '');
+
   const html = vm.runInContext('renderValuation()', ctx);
   ok(html.includes('恐惧贪婪指数'), '估值视图渲染恐惧贪婪卡');
-  ok(html.includes('六大情绪指标'), '估值视图渲染六指标卡');
+  ok(html.includes('情绪指标'), '估值视图渲染情绪指标卡');
   ok(html.includes('行业板块估值榜'), '估值视图渲染行业榜');
   ok(html.includes('宽基 FED 溢价'), '估值视图渲染宽基 FED 表');
+  // 刻度条：手机端靠它一眼判断处在恐惧侧还是贪婪侧
+  ok(html.includes('class="vgauge"'), '恐惧贪婪刻度条已渲染');
 
-  const ncell = (html.match(/class="vcell"/g) || []).length;
-  ok(ncell === (val.sentiment.items || []).length,
-    '情绪指标卡片数与数据一致', `${ncell} / ${val.sentiment.items.length}`);
-  const nrow = (html.match(/class="vrow"/g) || []).length;
+  const nrow2 = (html.match(/class="vsrow"/g) || []).length;
+  ok(nrow2 === (val.sentiment.items || []).length,
+    '情绪指标行数与数据一致', `${nrow2} / ${val.sentiment.items.length}`);
+  const nrow = (html.match(/class="irow"/g) || []).length;
   const wantRow = (val.industries || []).length + (val.wide || []).filter((x) => x.pe != null).length;
   ok(nrow === wantRow, '行业+宽基行数与数据一致', `${nrow} / ${wantRow}`);
+  // 每行都要有走势线（行业 + 宽基，外加每一项情绪指标），缺一条说明数据没接上
+  const nspark = (html.match(/class="vsp2"/g) || []).length;
+  const wantSpark = wantRow + (val.sentiment.items || []).length;
+  ok(nspark === wantSpark, '每行都带走势曲线', `${nspark} / ${wantSpark}`);
 
   // 防回归：估值榜曾经因为「高分位标红」把便宜标成贵，颜色语义必须留在标签类名里
   const cheapRow = (val.industries || []).find((x) => x.fed_pct >= 70);

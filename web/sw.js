@@ -15,7 +15,7 @@
    + 估值情绪（恐惧贪婪指数 / 六大情绪指标 / 申万行业估值榜 / 宽基 FED / PE 分位走势）
    + 回撤/涨幅 + 事件日历。
 */
-const VERSION = 'wb-v8';
+const VERSION = 'wb-v9';
 const STATIC_ASSETS = [
   './',
   './index.html',

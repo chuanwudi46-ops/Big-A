@@ -96,6 +96,59 @@ def ds(x) -> str:
         return str(x)[:10]
 
 
+TENCENT_KLINE = ("https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get")
+
+
+def index_kline(symbol: str, count: int = 420) -> pd.DataFrame:
+    """腾讯指数日线，**含当日未收盘那一根**（date / close / amount 亿元）。
+
+    为什么不用 akshare 的 index_zh_daily_tx：它把未收盘的当日 bar 过滤掉了，
+    盘中拿到的永远是昨收 —— 那样即使每 15 分钟跑一次，情绪指标也一动不动。
+    腾讯这根 bar 的成交额是当日累计值，单位万元，这里换算成元。
+    """
+    import time as _t
+    import requests
+    last = None
+    for _ in range(3):
+        try:
+            r = requests.get(TENCENT_KLINE, params={"param": f"{symbol},day,,,{count},qfq"},
+                             timeout=15, headers={"User-Agent": "Mozilla/5.0"})
+            rows = ((r.json().get("data") or {}).get(symbol) or {}).get("day") or []
+            if not rows:
+                raise RuntimeError("空数据")
+            out = pd.DataFrame(
+                [[x[0], float(x[2]), float(x[5] or 0), float(x[8] or 0) * 1e4] for x in rows],
+                columns=["date", "close", "volume", "amount"])
+            out["date"] = out["date"].map(ds)
+            return out.drop_duplicates("date", keep="last").sort_values("date")
+        except Exception as e:  # noqa: BLE001
+            last = e
+            _t.sleep(1.5)
+    raise RuntimeError(f"腾讯指数K线失败({symbol}): {str(last)[:60]}")
+
+
+def session_frac(t: dt.time | None = None) -> float:
+    """当日连续竞价的时间进度 0~1（09:30-11:30 + 13:00-15:00，共 240 分钟）。
+
+    只有一个用途：把盘中「累计成交额」折算成预估全天量。不做这步的话，
+    上午 10 点直接拿 1 小时的成交额去比 20 日全天均量，会永远判成极度缩量。
+    """
+    t = t or clock.now().time()
+    def mins(a, b):
+        return a.hour * 60 + a.minute - (b.hour * 60 + b.minute)
+    am0, am1 = dt.time(9, 30), dt.time(11, 30)
+    pm0, pm1 = dt.time(13, 0), dt.time(15, 0)
+    if t <= am0:
+        return 1 / 240
+    if t <= am1:
+        return max(1, mins(t, am0)) / 240
+    if t <= pm0:
+        return 120 / 240
+    if t <= pm1:
+        return (120 + max(1, mins(t, pm0))) / 240
+    return 1.0
+
+
 def fnum(x, d=4):
     try:
         v = float(x)
@@ -528,23 +581,30 @@ def fetch_sentiment(bond: dict) -> dict:
     s1 = (today - dt.timedelta(days=400)).strftime("%Y-%m-%d")
 
     # 行情底座：上证 / 深综 / 沪深300（腾讯日线，400 天足够算 250 日分位）
+    # 必须用「含当日未收盘那根」的通道：akshare 的 index_zh_daily_tx 会丢掉
+    # 今日 bar，盘中取到的永远是昨收，情绪指标就永远不跟着盘中走。
     sh = sz = hs = None
     try:
-        sh = ak.index_zh_daily_tx("sh000001", d1, d0)
-        sz = ak.index_zh_daily_tx("sz399106", d1, d0)
-        hs = ak.index_zh_daily_tx("sh000300", d1, d0)
-        for _df in (sh, sz, hs):
-            _df["date"] = _df["date"].map(ds)
+        sh = index_kline("sh000001")
+        sz = index_kline("sz399106")
+        hs = index_kline("sh000300")
     except Exception as e:  # noqa: BLE001
         print(f"[warn] 指数行情: {str(e)[:70]}")
 
     # ① 波动率：QVIX 停更后接上交所官方期权风险指标
+    # QVIX 走第三方源，随时可能整段失败；一旦它挂了不能连官方 IV 一起丢，
+    # 所以「下载 QVIX」和「合成序列」分成两个 try。
+    qall = pd.DataFrame(columns=["date", "close"])
     try:
         qall = ak.index_option_50etf_qvix().dropna(subset=["close"]).copy()
         qall["date"] = qall["date"].map(ds)
         qall = qall.sort_values("date")
-        q = qall[qall["date"] >= s1]
-        p5 = qall[qall["date"] >= f"{today.year - 5}-{today.month:02d}-{today.day:02d}"]["close"].astype(float)
+    except Exception as e:  # noqa: BLE001
+        print(f"[warn] QVIX 下载: {str(e)[:70]}")
+    try:
+        q = qall[qall["date"] >= s1] if len(qall) else qall
+        p5 = (qall[qall["date"] >= f"{today.year - 5}-{today.month:02d}-{today.day:02d}"]
+              ["close"].astype(float)) if len(qall) else pd.Series(dtype=float)
         last_q = q["date"].iloc[-1] if len(q) else "2000-01-01"
         etf50 = ak.fund_etf_hist_sina("sh510050").copy()
         etf50["date"] = etf50["date"].map(ds)
@@ -553,7 +613,10 @@ def fetch_sentiment(bond: dict) -> dict:
         iv = fill_iv([d for d in etf50["date"] if d > last_q], spot)
         iv_rows = pd.DataFrame([[d, v] for d, v in sorted(iv.items())
                                 if d > last_q and v is not None], columns=["date", "close"])
-        comb = pd.concat([q[["date", "close"]], iv_rows], ignore_index=True)
+        pieces = [x for x in (q[["date", "close"]] if len(q) else None, iv_rows) if x is not None]
+        if not pieces:
+            raise RuntimeError("QVIX 与官方 IV 均无数据")
+        comb = pd.concat(pieces, ignore_index=True)
         comb = comb.drop_duplicates("date", keep="last").sort_values("date")
         p = comb["close"].astype(float)
         uses_iv = len(iv_rows) > 0
@@ -561,7 +624,8 @@ def fetch_sentiment(bond: dict) -> dict:
             "key": "vol", "name": "指数波动率",
             "sub": "50ETF期权 30天ATM隐含波动率（QVIX同口径）" if uses_iv else "50ETF期权波动率 QVIX",
             "value": fnum(p.iloc[-1], 2), "unit": "%", "asof": comb["date"].iloc[-1],
-            "s1": level(rank(p, p.iloc[-1])), "s5": level(rank(p5, p.iloc[-1])),
+            "s1": level(rank(p, p.iloc[-1])),
+            "s5": level(rank(p5, p.iloc[-1])) if len(p5) else "—",
             "hist": series(comb, "close"),
             "desc": ("第三方 QVIX 源于 2026-11-18 停更，之后改用上交所官方期权风险指标，"
                      "按 30 天恒定到期 ATM 隐含波动率合成，重叠日偏差约 0.5 个点；"
@@ -580,17 +644,27 @@ def fetch_sentiment(bond: dict) -> dict:
             m = sh[["date", "amount"]].merge(sz[["date", "amount"]], on="date",
                                              suffixes=("_sh", "_sz")).sort_values("date")
             m["amount"] = (m["amount_sh"] + m["amount_sz"]) / 1e8
+            # 两融要的是「完整交易日」的成交额，先留一份未折算的
+            amt_raw = m[["date", "amount"]].copy()
+            # 盘中最后一根是当日累计成交额：按时段进度折算成预估全天量，
+            # 否则上午十点永远被判成极度缩量（1 小时 vs 全天均量）
+            frac = session_frac()
+            live = m["date"].iloc[-1] == today.strftime("%Y-%m-%d") and frac < 0.995
+            if live:
+                m.loc[m.index[-1], "amount"] = m["amount"].iloc[-1] / frac
             m["ma20"] = m["amount"].rolling(20).mean()
             m = m.dropna(subset=["ma20"])
             dev = m["amount"] / m["ma20"] - 1
-            items.append({"key": "volume", "name": "两市成交量", "sub": "沪市+深市成交额",
+            items.append({"key": "volume", "name": "两市成交量",
+                          "sub": "沪市+深市成交额" + ("（盘中为按进度折算的预估全天）" if live else ""),
                           "value": fnum(m["amount"].iloc[-1], 0), "ref": fnum(m["ma20"].iloc[-1], 0),
                           "unit": "亿元", "asof": m["date"].iloc[-1],
                           "s1": level(rank(dev, dev.iloc[-1])), "s5": "—",
                           "hist": series(m, "amount", "ma20"),
-                          "desc": "两市成交额相对 20 日均线的偏离：正偏离代表放量，负偏离代表缩量。"})
+                          "desc": "两市成交额相对 20 日均线的偏离：正偏离代表放量，负偏离代表缩量。"
+                                  "盘中那一点是按已交易时间线性折算的预估全天量。"})
             fg["volume"] = pd.Series(rollrank(dev).values, index=m["date"].values)
-            amt_df = m[["date", "amount"]].copy()
+            amt_df = amt_raw
         except Exception as e:  # noqa: BLE001
             print(f"[warn] 成交额: {str(e)[:70]}")
 
@@ -826,6 +900,29 @@ def build(full: bool = True) -> dict:
             })
         industries.sort(key=lambda x: (x["fed_pct"] if x["fed_pct"] is not None else 999))
 
+    # --- 行业 PE 走势（供前端画每行的迷你曲线）
+    # 共享一条日期轴 + 每行业一条数值轴：31 行业 × 156 周如果各自带日期要 31 份
+    # 重复的 date 字符串，而这个文件每天要重写二十几遍，故把轴提到外面。
+    ind_hist = {"d": [], "s": {}}
+    if not ind_df.empty:
+        try:
+            w = ind_df.copy()
+            w["dt"] = pd.to_datetime(w["date"])
+            w = w.groupby(["name", w["dt"].dt.to_period("W")]).tail(1)
+            pv = w.pivot_table(index="date", columns="name", values="pe",
+                               aggfunc="last").sort_index().ffill()
+            dates = [str(x) for x in pv.index]
+            series = {}
+            for name in pv.columns:
+                col = pv[name]
+                if col.notna().sum() < 8:
+                    continue
+                series[str(name)] = [fnum(v, 2) for v in col.tolist()]
+            ind_hist = {"d": dates, "s": series}
+            print(f"[val] 行业走势轴 {len(dates)} 周 × {len(series)} 个行业")
+        except Exception as e:  # noqa: BLE001
+            print(f"[warn] 行业走势: {str(e)[:70]}")
+
     sent = fetch_sentiment(bond)
 
     out = {
@@ -837,6 +934,7 @@ def build(full: bool = True) -> dict:
         "wide": wide,
         "hist": hist_all,
         "industries": industries,
+        "ind_hist": ind_hist,
         "sentiment": sent,
         "note": {
             "freq": "情绪指标盘中每档刷新；行业/宽基/国债估值在收盘与 17:10 盘后档刷新",

@@ -592,23 +592,38 @@ footer { text-align: center; color: #4b5563; font-size: 11px; padding: 14px 12px
 .tnetlegend .lidx::before { background: #9aa4b2; height: 2px; border-radius: 1px; vertical-align: 3px; }
 
 /* ------------------------------------------------------- 估值情绪 */
-/* 三块数字并排：合成指数 / 沪深300 / 样本天数。390px 下刚好一行放下 */
-.vhero {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px; margin: 4px 0 8px;
+/* 手机优先：全部单列。旧的「两列指标网格 + 三列估值行」在 390px 下名称被截断、
+   走势图不足 60px 宽，读不出形态，故整块重做。
+   统一的横向节奏是「名称 ｜ 走势 ｜ 数值」，与行情 App 的自选列表直觉一致。 */
+.vchart { display: block; width: 100%; height: auto; margin: 6px 0 0; }
+.vsp2 {
+  display: block; width: 100%; height: 34px; margin: 3px 0 0;
+  border-radius: 4px; overflow: hidden;
 }
-.vbig {
-  font-size: 21px; font-weight: 600; line-height: 1.2;
+
+/* ---- 恐惧贪婪：大号数字 + 0~100 刻度条 ---- */
+.fghead { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
+.fgnum { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.fgnum b {
+  font-size: 34px; line-height: 1; font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
-.vbig.hot { color: var(--up); }
-.vbig.cold { color: var(--down); }
-.vbig.mid { color: var(--fg); }
-.vsub { font-size: 11px; color: var(--mut); margin-top: 1px; }
-/* SVG 一律 width:100% + 固定 viewBox，高度随宽度等比，避免在窄屏被压扁 */
-.vchart { display: block; width: 100%; height: auto; margin: 2px 0 0; }
+.fgnum b.hot { color: var(--up); }
+.fgnum b.cold { color: var(--down); }
+.fgnum b.mid { color: var(--fg); }
+.fgnum i { font-style: normal; font-size: 13px; color: var(--mut); white-space: nowrap; }
+.fgside {
+  display: flex; flex-direction: column; align-items: flex-end; gap: 2px;
+  font-size: 11px; color: var(--mut); line-height: 1.3; white-space: nowrap;
+}
+.fgside b { color: var(--fg); font-weight: 500; font-variant-numeric: tabular-nums; }
+.vgauge { display: block; width: 100%; height: 14px; margin: 10px 0 0; }
+.fglab {
+  display: flex; justify-content: space-between;
+  font-size: 10px; color: #6e7681; margin-top: 3px;
+}
 .vlegend {
-  display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px;
+  display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px;
   font-size: 10.5px; color: var(--mut);
 }
 .vlegend span::before {
@@ -617,32 +632,66 @@ footer { text-align: center; color: #4b5563; font-size: 11px; padding: 14px 12px
 }
 .vlegend .l1::before { background: #f05a5a; }
 .vlegend .l2::before { background: #9aa4b2; }
-.vlegend .l3::before { background: #58a6ff; height: 8px; border-radius: 2px; vertical-align: 0; opacity: .5; }
+.vlegend .l3::before {
+  background: #58a6ff; height: 8px; border-radius: 2px;
+  vertical-align: 0; opacity: .45;
+}
 
-/* 六指标：2 列。每格够窄，但火花线只表达形态，不读刻度 */
-.vgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-@media (min-width: 560px) { .vgrid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-.vcell {
-  border: 1px solid var(--line); border-radius: 10px;
-  padding: 8px 9px; background: #12171d; min-width: 0;
+/* ---- 情绪指标：每项一行 ---- */
+.vsrow { padding: 9px 0 10px; border-bottom: 1px solid var(--line); }
+.vsrow:last-of-type { border-bottom: 0; padding-bottom: 2px; }
+.vsline { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.vsname {
+  font-size: 13px; color: var(--fg); min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.vct {
-  font-size: 12px; color: var(--fg); overflow: hidden;
-  text-overflow: ellipsis; white-space: nowrap;
+.vsval {
+  font-size: 17px; font-weight: 600; white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
-.vcv {
-  font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums;
-  line-height: 1.25; margin-top: 1px;
+.vsval em {
+  font-style: normal; font-size: 10px; color: var(--mut);
+  margin-left: 2px; font-weight: 400;
 }
-.vcv em { font-size: 10px; font-style: normal; color: var(--mut); margin-left: 2px; font-weight: 400; }
-.vspark { display: block; width: 100%; height: 34px; margin: 3px 0 2px; }
-.vcf { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-.vref { font-size: 10px; color: var(--mut); }
-.vcd { font-size: 10px; color: #6b7280; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.vsmeta {
+  display: flex; align-items: center; gap: 8px;
+  margin-top: 3px; font-size: 10px; color: #6e7681;
+}
+.vsmeta span { font-variant-numeric: tabular-nums; }
+.vsmeta .vsdate { margin-left: auto; }
 
-/* 状态/估值标签：颜色语义分开定义，估值便宜=绿、贵=红，情绪低=绿、高=红 */
+/* ---- 行业 / 宽基榜：名称 ｜ 走势 ｜ 分位 ---- */
+.ihead {
+  display: grid; grid-template-columns: 78px minmax(0, 1fr) 50px; gap: 8px;
+  font-size: 10.5px; color: #6e7681; padding: 0 0 6px;
+  border-bottom: 1px solid var(--line);
+}
+.ihead span:nth-child(2) { text-align: center; }
+.ihead span:nth-child(3) { text-align: right; }
+.irow {
+  display: grid; grid-template-columns: 78px minmax(0, 1fr) 50px; gap: 8px;
+  align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line);
+}
+.irow:last-of-type { border-bottom: 0; }
+.inm { min-width: 0; }
+.inm b {
+  display: block; font-size: 13px; font-weight: 500;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.inm em {
+  display: block; font-style: normal; font-size: 10px; color: #6e7681;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.irow .vsp2 { height: 30px; margin: 0; }
+.ivd { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.ivd em {
+  font-style: normal; font-size: 11px; color: var(--mut);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 状态 / 估值标签：估值便宜=绿，情绪低=绿，语义各自成立 ---- */
 .vt {
-  display: inline-block; font-style: normal; font-size: 10px;
+  display: inline-block; font-style: normal; font-size: 10px; line-height: 1.6;
   padding: 1px 6px; border-radius: 6px; background: #22272e; color: #b9c3ce;
   white-space: nowrap;
 }
@@ -650,29 +699,10 @@ footer { text-align: center; color: #4b5563; font-size: 11px; padding: 14px 12px
 .vt.rich, .vt.hot { background: #2a1a1c; color: #f87171; }
 .vt.mid { background: #22272e; color: #b9c3ce; }
 
-/* 行业 / 宽基榜：3 列（名称 / 分位 / 评级）。4 列在 390px 会被顶出屏幕 */
-.vhead, .vrow {
-  display: grid; grid-template-columns: minmax(0, 1fr) 72px 56px;
-  gap: 6px; align-items: center;
-}
-.vhead {
-  font-size: 11px; color: var(--mut); padding: 5px 2px;
-  border-bottom: 1px solid var(--line);
-}
-.vhead span:not(:first-child) { text-align: right; }
-.vrow {
-  padding: 7px 2px; border-bottom: 1px solid var(--line); font-size: 12px;
-}
-.vrow:last-of-type { border-bottom: 0; }
-.vnm {
-  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.vnm em {
-  display: block; font-style: normal; font-size: 10px; color: #6b7280;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.vnum { text-align: right; font-variant-numeric: tabular-nums; }
-.vnum b { display: block; font-weight: 500; }
-.vnum em { display: block; font-style: normal; font-size: 10px; color: #6b7280; }
-.vtc { text-align: right; }
 .vseg { margin: 2px 0 8px; }
+
+/* 口径说明折叠起来：手机上这段文字占掉一整屏，默认收起 */
+.vnote summary { font-size: 12px; color: var(--mut); cursor: pointer; padding: 2px 0; }
+.vnote summary::-webkit-details-marker { color: #484f58; }
+.vnote[open] summary { margin-bottom: 6px; }
+.vnote p { margin: 3px 0; font-size: 11.5px; color: var(--mut); line-height: 1.55; }
