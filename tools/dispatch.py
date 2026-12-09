@@ -45,7 +45,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     # --stage 只在 daily.yml 需要：探针类 workflow 没有任何输入，
     # 硬要求 --stage 会逼着人给它传一个没人看的假参数。
-    ap.add_argument("--stage", choices=["warmup", "score", "close"])
+    ap.add_argument("--stage", choices=["warmup", "score", "close", "val", "sent"])
     ap.add_argument("--workflow", default=WORKFLOW,
                     help=f"要触发的 workflow 文件名（默认 {WORKFLOW}）")
     ap.add_argument("--wait", type=int, default=600, help="等待秒数上限（默认 600）")
