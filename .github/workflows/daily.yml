@@ -3,8 +3,9 @@ name: daily-score
 on:
   schedule:
     # GitHub Actions 的 cron 用的是 **UTC**，北京时间 = UTC + 8。
-    # 分钟一律取 :05 / :35 —— GitHub 的定时任务在整点前后最拥堵、延迟最大，
-    # 错开能明显降低「到点没跑、晚了十几分钟」的概率。
+    # 主档（score / close）落在 :05 / :35 —— GitHub 的定时任务在整点前后最拥堵、
+    # 延迟最大，错开能明显降低「到点没跑、晚了十几分钟」的概率；
+    # 情绪快刷档（sent）补在 :20 / :50，凑成盘中 15 分钟一档。
     #
     # 09:10 预热一次即可：K 线走 Actions Cache 跨运行复用，盘中各次 score
     # 直接吃缓存，不必每次重抓（重抓 120 板块会撞对端限流）。
@@ -15,16 +16,27 @@ on:
     - cron: "10 1 * * 1-5"    # 09:10 BJT 盘前预热
     - cron: "35 1 * * 1-5"    # 09:35 开盘后首次评分
     - cron: "45 1 * * 1-5"    # 09:45 → 保 09:50 动手时数据是新的
+    # 09:50 ~ 15:20 之间插入情绪快刷档（sent）：只刷恐惧贪婪指数与五项情绪指标，
+    # 不拉板块快照，所以能加密到 15 分钟一档而不触发东财限流。
+    - cron: "50 1 * * 1-5"    # 09:50 情绪快刷
     - cron: "5 2 * * 1-5"     # 10:05
+    - cron: "20 2 * * 1-5"    # 10:20 情绪快刷
     - cron: "35 2 * * 1-5"    # 10:35
+    - cron: "50 2 * * 1-5"    # 10:50 情绪快刷
     - cron: "5 3 * * 1-5"     # 11:05
+    - cron: "20 3 * * 1-5"    # 11:20 情绪快刷
     - cron: "30 3 * * 1-5"    # 11:30 上午收盘
     - cron: "5 5 * * 1-5"     # 13:05 下午开盘
+    - cron: "15 5 * * 1-5"    # 13:15 情绪快刷
     - cron: "25 5 * * 1-5"    # 13:25 → 保 13:30 动手时数据是新的
     - cron: "35 5 * * 1-5"    # 13:35
+    - cron: "50 5 * * 1-5"    # 13:50 情绪快刷
     - cron: "5 6 * * 1-5"     # 14:05
+    - cron: "20 6 * * 1-5"    # 14:20 情绪快刷
     - cron: "35 6 * * 1-5"    # 14:35
+    - cron: "50 6 * * 1-5"    # 14:50 情绪快刷
     - cron: "5 7 * * 1-5"     # 15:05 收盘价已定
+    - cron: "20 7 * * 1-5"    # 15:20 情绪快刷（尾盘定价）
     - cron: "35 7 * * 1-5"    # 15:35 收盘复核 + 当天唯一一份归档
     # 盘后估值补档：中证 / 申万 / 乐咕的 T 日 PE 与交易所两融都要 16:00 之后才发布，
     # 15:35 那档只能拿到 T-1 —— 这是「估值数据总差一天」的根因。17:10 再跑一次 full，
@@ -33,14 +45,15 @@ on:
   workflow_dispatch:
     inputs:
       stage:
-        description: "warmup | score | close | val | deploy"
+        description: "warmup | score | close | val | sent | deploy"
         required: true
         default: "score"
         type: choice
         # deploy：只重新发布 web/ 静态文件，不跑 pipeline。用于前端改动后立即可见，
         # 避免行情接口限流时「前端修好了却发不出去」，也不必等下一档 cron。
         # val：只刷估值情绪（valuation.json），可在任意时点手动补数据。
-        options: [warmup, score, close, val, deploy]
+        # sent：更轻的一档，只刷情绪指标（恐惧贪婪 + 五项），不拉板块快照。
+        options: [warmup, score, close, val, sent, deploy]
 
 permissions:
   contents: write
@@ -91,6 +104,8 @@ jobs:
               "10 1 * * 1-5") st=warmup ;;
               "35 7 * * 1-5") st=close  ;;
               "10 9 * * 1-5") st=val    ;;
+              "50 1 * * 1-5"|"20 2 * * 1-5"|"50 2 * * 1-5"|"20 3 * * 1-5"|"15 5 * * 1-5"|\
+              "50 5 * * 1-5"|"20 6 * * 1-5"|"50 6 * * 1-5"|"20 7 * * 1-5") st=sent ;;
               *)              st=score  ;;
             esac
           fi
@@ -114,11 +129,30 @@ jobs:
           git add -A web/data pipeline/config
           if git diff --cached --quiet; then
             echo "no data change"
-          else
-            # 提交信息用**北京时间**（runner 默认 UTC，看 log 容易把 15:43 的收盘
-            # 提交误读成早上 07:43 —— 和产物时间戳是同一个坑）
-            git commit -m "data: ${{ steps.s.outputs.stage }} $(TZ=Asia/Shanghai date +%FT%T)"
-            git push
+            exit 0
+          fi
+          # 提交信息用**北京时间**（runner 默认 UTC，看 log 容易把 15:43 的收盘
+          # 提交误读成早上 07:43 —— 和产物时间戳是同一个坑）
+          git commit -m "data: ${{ steps.s.outputs.stage }} $(TZ=Asia/Shanghai date +%FT%T)"
+          # 15 档/天共写同一份 web/data：上一档的提交很可能在我们跑 pipeline 的几分钟里
+          # 落地（17:10 估值档必与收盘档前后脚），直接 push 就是 non-fast-forward。
+          # 产物都是本轮重新生成的，冲突一律以本地为准，故 fetch + rebase，
+          # rebase 失败则退回 `merge -X ours`；仍被拒就重试，3 次后判失败。
+          ok=0
+          for i in 1 2 3; do
+            git fetch -q origin main || true
+            if git rebase -q origin/main >/dev/null 2>&1; then
+              :
+            else
+              git rebase --abort >/dev/null 2>&1 || true
+              git merge -q -X ours origin/main -m "data: merge remote (#$i)" >/dev/null 2>&1 || true
+            fi
+            if git push; then ok=1; break; fi
+            sleep 5
+          done
+          if [ "$ok" != "1" ]; then
+            echo "::error::数据提交连续 3 次被拒，remote main 可能被其它工作流占用"
+            exit 1
           fi
 
       - uses: actions/configure-pages@v5
