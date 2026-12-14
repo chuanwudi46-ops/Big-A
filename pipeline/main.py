@@ -595,9 +595,26 @@ def stage_val(w: dict | None = None, meta: dict | None = None) -> None:
         print(f"[warn] 盘后估值: {str(e)[:140]}")
 
 
+# --------------------------------------------------------------- 盘中情绪快刷
+def stage_sent(w: dict | None = None, meta: dict | None = None) -> None:
+    """盘中情绪轻档：只刷情绪指标，不碰板块快照。
+
+    为什么不直接加密 score：score 要先拉 120 个板块快照（东财 push2），那是
+    限流重灾区 —— 每 15 分钟一跑必被封（12-08 就撞到一次 502）。情绪指标走
+    腾讯 / 新浪 / 上交所，几秒就回来，所以单独拆一档加密到 15 分钟，
+    让恐惧贪婪指数跟着盘中实时走，而评分维持 30 分钟一档。
+    """
+    try:
+        v = VAL.build(full=False)
+        print(f"[sent] 情绪快刷 {v['updated']}｜{v['mode']} 档"
+              f"｜情绪 {len(v['sentiment']['items'])}｜合成 {v['sentiment']['fg_latest']}")
+    except Exception as e:  # noqa: BLE001
+        print(f"[warn] 情绪快刷: {str(e)[:140]}")
+
+
 # ------------------------------------------------------------------ main
 STAGES = {"warmup": stage_warmup, "score": stage_score, "close": stage_close,
-          "val": stage_val}
+          "val": stage_val, "sent": stage_sent}
 
 
 def main() -> int:
