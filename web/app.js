@@ -918,126 +918,218 @@ function valSparkVals(vals, color, W = 160, H = 34) {
       vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
 }
 
-/** [date, value] 二元数组 → 迷你折线 */
-function valSpark(hist, color) {
-  const d = (hist || []).filter((r) => Number.isFinite(r[1]));
-  return valSparkVals(d.map((r) => r[1]), color);
+/** 日期平移（按 UTC 算，避免手机时区把日期挪一天） */
+function shiftDate(ds, days) {
+  const t = Date.parse(`${ds}T00:00:00Z`);
+  return Number.isFinite(t) ? new Date(t + days * 86400000).toISOString().slice(0, 10) : ds;
 }
 
-/** 0~100 横向刻度条：五段配色 + 当前位置游标。
- *  手机端比三个并排数字好读——一眼就知道「现在在恐惧侧还是贪婪侧」。 */
-function valGauge(v) {
-  const W = 300, H = 12;
-  const segs = [[0, 20, '#1f6f43'], [20, 40, '#2f8f57'], [40, 60, '#4b5563'],
-                [60, 80, '#b4543f'], [80, 100, '#c0392b']];
-  const X = (p) => clamp(p, 0, 100) / 100 * W;
-  let g = '';
-  segs.forEach(([a, b, c]) => {
-    g += `<rect x="${X(a).toFixed(1)}" y="0" width="${(X(b) - X(a)).toFixed(1)}"
-      height="${H}" fill="${c}" opacity="0.55"/>`;
+/** 给一段区间挑「好看」的刻度（1/2/5 × 10^n），返回刻度数组 */
+function niceTicks(lo, hi, n = 4) {
+  if (!(hi > lo)) hi = lo + 1;
+  const raw = (hi - lo) / Math.max(1, n);
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const norm = raw / mag;
+  const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10) * mag;
+  const start = Math.ceil(lo / step) * step;
+  const out = [];
+  for (let v = start; v <= hi + 1e-9; v += step) out.push(Number(v.toFixed(6)));
+  return out.length >= 2 ? out : [lo, hi];
+}
+
+/** 折线路径：遇到 null 断开（M 重开子路径），不把缺口连成假直线 */
+function vLine(vals, X, Y) {
+  let d = '', started = false;
+  vals.forEach((v, i) => {
+    if (!Number.isFinite(v)) { started = false; return; }
+    d += `${started ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`;
+    started = true;
   });
-  const cx = X(v == null ? 50 : v);
-  g += `<rect x="${(cx - 1.5).toFixed(1)}" y="-2" width="3" height="${H + 4}" rx="1.5"
-    fill="#e6edf3"/>`;
-  return `<svg class="vgauge" viewBox="0 0 ${W} ${H + 4}" role="img"
-    aria-label="恐惧贪婪刻度 ${vFix(v, 1)}"><g transform="translate(0,2)">${g}</g></svg>`;
+  return d;
 }
 
+/** 折线下方填充区域（到基线 baseY） */
+function vArea(vals, X, Y, baseY) {
+  const idx = [];
+  vals.forEach((v, i) => { if (Number.isFinite(v)) idx.push(i); });
+  if (idx.length < 2) return '';
+  const pts = idx.map((i) => `${X(i).toFixed(1)},${Y(vals[i]).toFixed(1)}`).join('L');
+  return `M${pts}L${X(idx[idx.length - 1]).toFixed(1)},${baseY}`
+    + `L${X(idx[0]).toFixed(1)},${baseY}Z`;
+}
+
+/** 恐惧贪婪指数卡：大号双轴图（左 0~100 合成指数 / 右 上证指数）+ 时间范围切换 */
 function valFgCard(s) {
-  const fg = (s?.fg || []).filter((p) => Number.isFinite(p[1]));
-  const latest = s?.fg_latest;
-  const [stName, stCls] = valFgState(latest);
-  const hsLast = fg.length ? fg[fg.length - 1][2] : null;
-  if (!fg.length) {
+  const all = (s?.fg || []).filter((p) => Number.isFinite(p[1]));
+  if (!all.length) {
     return `<section class="card"><h3>恐惧贪婪指数</h3>
       <p class="src">合成序列生成中：需要至少 60 个交易日的分位样本，逐日累积后自动出现。
         当前六项指标已可单独查看。</p></section>`;
   }
-  const W = 340, H = 150, pl = 22, pr = 34, pt = 10, pb = 18;
+  const span = ['6m', '1y', 'all'].includes(state.fgSpan) ? state.fgSpan : '1y';
+  const days = { '6m': 183, '1y': 366, all: 99999 }[span];
+  const endD = all[all.length - 1][0];
+  const cut = shiftDate(endD, -days);
+  let fg = span === 'all' ? all : all.filter((p) => p[0] >= cut);
+  if (fg.length < 12) fg = all.slice(-Math.min(all.length, 40));
+
+  const latest = fg[fg.length - 1];
+  const fgVals = fg.map((p) => p[1]);
+  const idxVals = fg.map((p) => p[2]);
+  const idxValid = idxVals.filter(Number.isFinite);
+  const hasIdx = idxValid.length > 2;
+  const idxLast = idxValid.length ? idxValid[idxValid.length - 1] : null;
+  const idxPrev = idxValid.length > 1 ? idxValid[idxValid.length - 2] : null;
+  const chg = (idxLast != null && idxPrev != null) ? idxLast - idxPrev : 0;
+  const idxName = s.idx_name || '上证指数';
+  const [stName, stCls] = valFgState(latest[1]);
+
+  const W = 340, H = 200, pl = 24, pr = hasIdx ? 38 : 8, pt = 10, pb = 18;
   const X = (i) => pl + (W - pl - pr) * i / Math.max(1, fg.length - 1);
   const Y = (v) => pt + (H - pt - pb) * (1 - clamp(v, 0, 100) / 100);
-  const hs = fg.map((p) => p[2]).filter(Number.isFinite);
-  const hlo = Math.min(...hs), hhi = Math.max(...hs);
-  const hpad = (hhi - hlo) * 0.08 || 1;
-  const Yh = (v) => pt + (H - pt - pb) * (1 - (v - (hlo - hpad)) / (hhi - hlo + 2 * hpad));
 
-  let g = '';
-  // 恐惧 / 贪婪两端加淡色带：一眼看出当前处在哪一侧
-  g += `<rect x="${pl}" y="${Y(20).toFixed(1)}" width="${W - pl - pr}"
-    height="${(Y(0) - Y(20)).toFixed(1)}" fill="#3fb950" opacity="0.07"/>`;
-  g += `<rect x="${pl}" y="${Y(100).toFixed(1)}" width="${W - pl - pr}"
-    height="${(Y(80) - Y(100)).toFixed(1)}" fill="#f05a5a" opacity="0.07"/>`;
-  for (const v of [0, 20, 40, 60, 80, 100]) {
-    const y = Y(v);
+  let g = `<defs><linearGradient id="vgFg" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#f05a5a" stop-opacity="0.26"/>
+    <stop offset="1" stop-color="#f05a5a" stop-opacity="0"/></linearGradient></defs>`;
+  for (const t of [0, 20, 40, 60, 80, 100]) {
+    const y = Y(t);
     g += `<line x1="${pl}" y1="${y.toFixed(1)}" x2="${W - pr}" y2="${y.toFixed(1)}"
-      stroke="#252b33" stroke-width="1"/>`;
-    g += `<text x="${pl - 3}" y="${(y + 3).toFixed(1)}" fill="#6e7681" font-size="8"
-      text-anchor="end">${v}</text>`;
+      stroke="#232a33" stroke-width="${t === 0 || t === 100 ? 0.9 : 0.6}"/>`;
+    g += `<text x="${pl - 4}" y="${(y + 3).toFixed(1)}" fill="#6e7681" font-size="8"
+      text-anchor="end">${t}</text>`;
   }
-  const p1 = fg.map((p, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(' ');
-  const p2 = fg.map((p, i) => Number.isFinite(p[2])
-    ? `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Yh(p[2]).toFixed(1)}` : '').filter(Boolean).join(' ');
-  g += `<path d="${p1} L${X(fg.length - 1).toFixed(1)},${H - pb} L${pl},${H - pb} Z"
-    fill="#f05a5a" opacity="0.07"/>`;
-  g += `<path d="${p2}" fill="none" stroke="#9aa4b2" stroke-width="1.1"/>`;
-  g += `<path d="${p1}" fill="none" stroke="#f05a5a" stroke-width="1.7"/>`;
-  g += `<circle cx="${X(fg.length - 1).toFixed(1)}" cy="${Y(latest).toFixed(1)}" r="2.6"
-    fill="#f05a5a"/>`;
-  g += `<text x="${W - pr + 4}" y="${(Yh(hhi) + 3).toFixed(1)}" fill="#6e7681"
-    font-size="8">${vFix(hhi, 0)}</text>`;
-  g += `<text x="${W - pr + 4}" y="${(Yh(hlo) + 3).toFixed(1)}" fill="#6e7681"
-    font-size="8">${vFix(hlo, 0)}</text>`;
-  g += `<text x="${pl}" y="${H - 4}" fill="#6e7681" font-size="8">${fg[0][0]}</text>`;
-  g += `<text x="${W - pr}" y="${H - 4}" fill="#6e7681" font-size="8"
-    text-anchor="end">${fg[fg.length - 1][0]}</text>`;
+  if (hasIdx) {
+    const lo = Math.min(...idxValid), hi = Math.max(...idxValid);
+    const pad = (hi - lo) * 0.06 || 10;
+    const lo2 = lo - pad, hi2 = hi + pad;
+    const Yi = (v) => pt + (H - pt - pb) * (1 - (v - lo2) / (hi2 - lo2));
+    for (const t of niceTicks(lo2, hi2, 4)) {
+      const yy = Yi(t);
+      if (yy < pt - 1 || yy > H - pb + 1) continue;
+      g += `<text x="${W - pr + 4}" y="${(yy + 3).toFixed(1)}" fill="#6e7681"
+        font-size="8">${Math.round(t)}</text>`;
+    }
+    g += `<path d="${vLine(idxVals, X, Yi)}" fill="none" stroke="#9aa4b2"
+      stroke-width="1.2" stroke-linejoin="round"/>`;
+  }
+  g += `<path d="${vArea(fgVals, X, Y, H - pb)}" fill="url(#vgFg)"/>`;
+  g += `<path d="${vLine(fgVals, X, Y)}" fill="none" stroke="#f05a5a"
+    stroke-width="1.5" stroke-linejoin="round"/>`;
+  g += `<circle cx="${X(fg.length - 1).toFixed(1)}" cy="${Y(latest[1]).toFixed(1)}"
+    r="2.4" fill="#f05a5a"/>`;
+  const di = [0, Math.floor((fg.length - 1) / 2), fg.length - 1];
+  di.forEach((i, k) => {
+    g += `<text x="${X(i).toFixed(1)}" y="${H - 4}" fill="#6e7681" font-size="8"
+      text-anchor="${k === 0 ? 'start' : (k === 2 ? 'end' : 'middle')}">${fg[i][0]}</text>`;
+  });
 
+  const seg = [['6m', '近6月'], ['1y', '近1年'], ['all', '全部']].map(([k, lb]) =>
+    `<button data-fg="${k}" class="${span === k ? 'on' : ''}">${lb}</button>`).join('');
+  const chgHtml = hasIdx
+    ? `<em class="${chg >= 0 ? 'up' : 'dn'}">${chg >= 0 ? '▲' : '▼'} ${vFix(Math.abs(chg), 2)}</em>`
+    : '';
   return `<section class="card">
-    <h3>恐惧贪婪指数 <small>本地合成口径</small></h3>
-    <div class="fghead">
-      <div class="fgnum"><b class="${stCls}">${vFix(latest, 1)}</b><i>${stName}</i></div>
-      <div class="fgside"><span>沪深300 <b>${vFix(hsLast, 0)}</b></span>
-        <span>样本 ${fg.length} 天</span></div>
+    <h3 class="fgh">恐惧贪婪指数</h3>
+    <div class="fgdate">${latest[0]}（最新）</div>
+    <div class="fgleg">
+      <span class="fgl fg"><i></i>恐惧贪婪指数 <b>${vFix(latest[1], 1)}</b>
+        <em class="vt ${stCls}">${stName}</em></span>
+      ${hasIdx ? `<span class="fgl idx"><i></i>${idxName} <b>${vFix(idxLast, 2)}</b>${chgHtml}</span>` : ''}
     </div>
-    ${valGauge(latest)}
-    <div class="fglab"><span>恐惧 0</span><span>50</span><span>贪婪 100</span></div>
     <svg class="vchart" viewBox="0 0 ${W} ${H}" role="img"
-      aria-label="恐惧贪婪指数与沪深300对照曲线">${g}</svg>
-    <div class="vlegend"><span class="l1">合成指数（左轴 0~100）</span>
-      <span class="l2">沪深300（右轴）</span></div>
-    <p class="src">${s?.note || ''}</p>
+      aria-label="恐惧贪婪指数与${idxName}对照曲线">${g}</svg>
+    <div class="seg wrap vseg" id="fgRange">${seg}</div>
+    <p class="src">${s?.note || ''} 红线为恐惧贪婪指数（左轴 0~100，越高越贪婪），
+      灰线为${idxName}（右轴）。</p>
   </section>`;
 }
 
+/** 六大情绪指标单卡里的大图：网格 + 左轴刻度 + 首中末日期 + 渐变填充 */
+function valSentChart(it) {
+  const all = (it.hist || []).filter((r) => Number.isFinite(r[1]));
+  // 卡片标题写的是「近 1 年」，超过 1 年的序列截到最近 252 个交易日，形态更清楚
+  const hist = all.length > 252 ? all.slice(-252) : all;
+  if (hist.length < 3) return '';
+  const key = it.key;
+  const isVol = key === 'volume';
+  const vals = hist.map((r) => r[1]);
+  const ma = isVol ? hist.map((r) => (Number.isFinite(r[2]) ? r[2] : null)) : null;
+  const pool = vals.concat(ma ? ma.filter(Number.isFinite) : []);
+  let lo = Math.min(...pool), hi = Math.max(...pool);
+  if (!(hi > lo)) hi = lo + 1;
+  const pad = (hi - lo) * 0.10;
+  lo -= pad; hi += pad;
+  if (Math.min(...pool) >= 0 && lo < 0) lo = 0;
+  const ticks = niceTicks(lo, hi, 4);
+
+  const W = 340, H = 170, pl = 38, pr = 8, pt = 10, pb = 20;
+  const X = (i) => pl + (W - pl - pr) * i / Math.max(1, hist.length - 1);
+  const Y = (v) => pt + (H - pt - pb) * (1 - (v - lo) / (hi - lo));
+  const fmtTick = (v) => {
+    if (isVol) {
+      const a = Math.abs(v);
+      return a >= 10000 ? `${(v / 10000).toFixed(1)}万亿` : `${Math.round(v)}亿`;
+    }
+    const a = Math.abs(v);
+    return `${a >= 10 ? v.toFixed(0) : v.toFixed(1)}%`;
+  };
+  const gid = `vg-${key}`;
+  let g = `<defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#f05a5a" stop-opacity="0.24"/>
+    <stop offset="1" stop-color="#f05a5a" stop-opacity="0"/></linearGradient></defs>`;
+  for (const t of ticks) {
+    const y = Y(t);
+    if (y < pt - 0.5 || y > H - pb + 0.5) continue;
+    g += `<line x1="${pl}" y1="${y.toFixed(1)}" x2="${W - pr}" y2="${y.toFixed(1)}"
+      stroke="#232a33" stroke-width="0.6"/>`;
+    g += `<text x="${pl - 4}" y="${(y + 3).toFixed(1)}" fill="#6e7681" font-size="8"
+      text-anchor="end">${fmtTick(t)}</text>`;
+  }
+  g += `<path d="${vArea(vals, X, Y, H - pb)}" fill="url(#${gid})"/>`;
+  if (ma) {
+    g += `<path d="${vLine(ma, X, Y)}" fill="none" stroke="#58a6ff"
+      stroke-width="1.2" stroke-linejoin="round"/>`;
+  }
+  g += `<path d="${vLine(vals, X, Y)}" fill="none" stroke="#f05a5a"
+    stroke-width="1.4" stroke-linejoin="round"/>`;
+  g += `<circle cx="${X(hist.length - 1).toFixed(1)}"
+    cy="${Y(hist[hist.length - 1][1]).toFixed(1)}" r="2.2" fill="#f05a5a"/>`;
+  const di = [0, Math.floor((hist.length - 1) / 2), hist.length - 1];
+  di.forEach((i, k) => {
+    g += `<text x="${X(i).toFixed(1)}" y="${H - 4}" fill="#6e7681" font-size="8"
+      text-anchor="${k === 0 ? 'start' : (k === 2 ? 'end' : 'middle')}">${hist[i][0]}</text>`;
+  });
+  return `<svg class="vsbig" viewBox="0 0 ${W} ${H}" role="img"
+    aria-label="${it.name}近一年走势">${g}</svg>`;
+}
+
+/** 六大情绪指标：每项一张卡 —— 标题/区间 → 数据条 → 大图 → 解读文字 */
 function valSentCard(s) {
   const items = s?.items || [];
   if (!items.length) {
     return `<section class="card"><h3>情绪指标</h3>
       <p class="src">暂无数据：pipeline/valuation.py 在 score 档刷新，接口全部失败时会降级为空。</p></section>`;
   }
-  const color = { vol: '#58a6ff', volume: '#f05a5a', strength: '#f05a5a',
-                  basis: '#58a6ff', safe: '#d29922', leverage: '#3fb950' };
-  // 单列：每行「名称 + 数值 → 走势 → 标签 + 日期」。2 列网格在 390px 下
-  // 名称必被截断、走势只有 60px 宽，读不出形态。
-  const rows = items.map((it) => {
-    const stCls = /极低|较低/.test(it.s1 || '') ? 'cold'
-      : /极高|较高/.test(it.s1 || '') ? 'hot' : 'mid';
-    const ref = it.ref != null ? `<span>均线 ${vFix(it.ref, 0)}</span>` : '';
-    return `<div class="vsrow">
-      <div class="vsline">
-        <span class="vsname">${it.name}</span>
-        <b class="vsval">${vNum(it.value)}<em>${it.unit || ''}</em></b>
+  const cards = items.map((it) => {
+    const unit = it.unit || '';
+    const suffix = it.key === 'leverage' ? '<small>（不计入指数）</small>' : '';
+    const s5 = it.s5 && it.s5 !== '—' ? `<i>|</i>${it.s5}` : '';
+    const maLeg = it.key === 'volume' && it.ref != null
+      ? `<span class="sck ma"><i></i>20日平均线 <b>${vNum(it.ref)}${unit}</b></span>` : '';
+    return `<section class="card scard">
+      <div class="sch"><b>${it.name}${suffix}</b>
+        <span class="scz">${it.s1 || '—'}${s5}</span></div>
+      <div class="scb">
+        <span class="scd">${it.asof || '—'}（最新）</span>
+        <span class="sck"><i></i>${it.leg || it.name} <b>${vNum(it.value)}${unit}</b></span>
+        ${maLeg}
       </div>
-      ${valSpark(it.hist, color[it.key] || '#f05a5a')}
-      <div class="vsmeta"><i class="vt ${stCls}">${it.s1 || '—'}</i>${ref}
-        <span class="vsdate">${it.asof || '—'}</span></div>
-    </div>`;
+      ${valSentChart(it)}
+      <p class="sct">${it.desc || ''}</p>
+      ${it.sub ? `<p class="scs">口径：${it.sub}</p>` : ''}
+    </section>`;
   }).join('');
-  return `<section class="card">
-    <h3>情绪指标 <small>近一年走势 · ${items.length} 项</small></h3>
-    ${rows}
-    <p class="src">数值高低不直接代表好坏：波动率、升贴水、避险天堂按各自方向解读。
-      每行日期为该指标自身的数据日（两融、期权风险指标为 T+1）。</p>
-  </section>`;
+  return `<h3 class="sech">六大情绪指标<small>（近1年）</small></h3>${cards}`;
 }
 
 function valIndustryCard(v) {
@@ -1353,6 +1445,7 @@ const state = {
   team: null,         // 国家队动向（team.json）
   val: null,          // 估值与情绪（valuation.json）
   valIdx: '沪深300',  // PE 分位走势当前查看的宽基
+  fgSpan: '1y',       // 恐惧贪婪指数时间范围：6m | 1y | all
 };
 
 async function fetchJSON(path) {
@@ -1601,6 +1694,8 @@ async function boot() {
     if (s) { state.sort = s.dataset.s; renderCurrent(); return; }
     const c = e.target.closest('#evCatSeg button');
     if (c) { state.evCat = c.dataset.c; renderCurrent(); return; }
+    const fr = e.target.closest('#fgRange button');
+    if (fr) { state.fgSpan = fr.dataset.fg; renderCurrent(); return; }
     const vi = e.target.closest('#valIdxSeg button');
     if (vi) { state.valIdx = vi.dataset.vi; renderCurrent(); return; }
     const l = e.target.closest('#evLvSeg button');

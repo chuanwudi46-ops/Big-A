@@ -337,22 +337,34 @@ if (!fs.existsSync(valFp)) {
 
   const html = vm.runInContext('renderValuation()', ctx);
   ok(html.includes('恐惧贪婪指数'), '估值视图渲染恐惧贪婪卡');
-  ok(html.includes('情绪指标'), '估值视图渲染情绪指标卡');
+  ok(html.includes('六大情绪指标'), '估值视图渲染六大情绪指标');
   ok(html.includes('行业板块估值榜'), '估值视图渲染行业榜');
   ok(html.includes('宽基 FED 溢价'), '估值视图渲染宽基 FED 表');
-  // 刻度条：手机端靠它一眼判断处在恐惧侧还是贪婪侧
-  ok(html.includes('class="vgauge"'), '恐惧贪婪刻度条已渲染');
 
-  const nrow2 = (html.match(/class="vsrow"/g) || []).length;
-  ok(nrow2 === (val.sentiment.items || []).length,
-    '情绪指标行数与数据一致', `${nrow2} / ${val.sentiment.items.length}`);
+  // 恐惧贪婪：对照线必须是指数（参考版式是上证指数），且带时间范围切换
+  ok((val.sentiment.fg || [])[0]?.length >= 3 && html.includes('上证指数'),
+    '恐惧贪婪对照线为上证指数');
+  ok(html.includes('id="fgRange"'), '恐惧贪婪时间范围切换已渲染');
+  // 六大情绪指标：每项一张卡 + 大图 + 解读段落
+  const items = val.sentiment.items || [];
+  const ncard = (html.match(/class="card scard"/g) || []).length;
+  ok(ncard === items.length, '情绪指标卡片数与数据一致', `${ncard} / ${items.length}`);
+  const nbig = (html.match(/class="vsbig"/g) || []).length;
+  ok(nbig === items.length, '每张情绪卡片都有大图', `${nbig} / ${items.length}`);
+  const ndesc = (html.match(/class="sct"/g) || []).length;
+  ok(ndesc === items.length, '每张情绪卡片都有解读文字', `${ndesc} / ${items.length}`);
+  ok(items.every((x) => x.desc && x.desc.length > 20), '每项指标的解读文字都非空');
+  ok(html.includes('20日平均线'), '两市成交量带 20 日均线图例');
+  const volItem = items.find((x) => x.key === 'volume');
+  ok(!!volItem && (volItem.hist || []).slice(-1)[0]?.length >= 3,
+    '成交量历史带 20 日均线列');
+
   const nrow = (html.match(/class="irow"/g) || []).length;
   const wantRow = (val.industries || []).length + (val.wide || []).filter((x) => x.pe != null).length;
   ok(nrow === wantRow, '行业+宽基行数与数据一致', `${nrow} / ${wantRow}`);
-  // 每行都要有走势线（行业 + 宽基，外加每一项情绪指标），缺一条说明数据没接上
+  // 每行都要有走势线（行业 + 宽基，情绪指标改用大图不再走迷你线）
   const nspark = (html.match(/class="vsp2"/g) || []).length;
-  const wantSpark = wantRow + (val.sentiment.items || []).length;
-  ok(nspark === wantSpark, '每行都带走势曲线', `${nspark} / ${wantSpark}`);
+  ok(nspark === wantRow, '行业/宽基每行都带走势曲线', `${nspark} / ${wantRow}`);
 
   // 防回归：估值榜曾经因为「高分位标红」把便宜标成贵，颜色语义必须留在标签类名里
   const cheapRow = (val.industries || []).find((x) => x.fed_pct >= 70);

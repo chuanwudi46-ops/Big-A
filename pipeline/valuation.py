@@ -568,6 +568,88 @@ def fill_iv(dates: list[str], spot: dict) -> dict:
 
 
 # --------------------------------------------------------------- 情绪指标
+_LEG = {
+    "vol": "50ETF期权波动率",
+    "volume": "两市成交量",
+    "strength": "创新高个股占比",
+    "basis": "沪深300股指期货升贴水率",
+    "safe": "股债回报差",
+    "leverage": "融资买入占比",
+}
+_ZONES = ("极低", "较低", "中立", "较高", "极高")
+
+
+def _zone(s1) -> str:
+    """「近一年极低」->「极低」；用于拼解读句子，避免「近一年近一年极低」。"""
+    z = (s1 or "").replace("近一年", "")
+    return z if z in _ZONES else "中立"
+
+
+def _explain(it: dict) -> str:
+    """把每项指标解释成一段人话（参考原 App 口吻）：定义 + 当前值 + 区间 + 含义。
+
+    为什么不放在前端拼：区间词（极低/较低/…）和数值都来自后端，句子里的
+    「负偏离」「看空」还要看数值正负，放后端算一次、前端纯展示最不容易漂。
+    """
+    k, z, s1 = it.get("key"), _zone(it.get("s1")), it.get("s1") or "—"
+    v = it.get("value")
+    if v is None:
+        return ""
+    sv = f"{float(v):.2f}".rstrip("0").rstrip(".")   # 14017.0 -> 14017，避免解读里带多余 .0
+    if k == "vol":
+        tail = {"极低": "投资者认为未来市场波动不会很大",
+                "较低": "投资者认为未来市场波动不会很大",
+                "中立": "市场对未来波动的预期处于常态",
+                "较高": "投资者对未来波动预期有所升温",
+                "极高": "投资者对未来波动预期明显升温"}[z]
+        return ("指数波动率：50ETF期权波动率（原中国波指 iVIX，也称作恐慌指数）"
+                f"反映市场参与者对于未来波动程度的预期，处于{s1}区间，说明{tail}。")
+    if k == "volume":
+        ref = it.get("ref")
+        sign = "正" if (ref and v >= ref) else "负"
+        tail = {"极低": "成交显著萎缩，投资者十分谨慎",
+                "较低": "成交偏清淡，投资者较为谨慎",
+                "中立": "成交处于常态水平",
+                "较高": "成交较为活跃，投资者情绪偏积极",
+                "极高": "成交显著放大，投资者情绪高涨"}[z]
+        return ("两市成交量：反映各大机构、游资、广大散户对 A 股看法，"
+                "正偏离于均线代表总成交量升高。"
+                f"目前总成交量为 {sv} 亿元，与 20 日均线{sign}偏离度{z}，说明{tail}。")
+    if k == "strength":
+        tail = {"极低": "当前市场极度弱势", "较低": "当前市场偏弱", "中立": "当前市场中性",
+                "较高": "当前市场偏强", "极高": "当前市场非常强势"}[z]
+        return ("股价强度：创近一年新高的个股数量占比越高，说明 A 股市场越强势，反之亦然。"
+                f"目前创新高个股数量占比为 {sv}%，处于{s1}区间，说明{tail}。")
+    if k == "basis":
+        tail = {"极低": "投资者极度谨慎，明显看空市场",
+                "较低": "投资者较为谨慎，较为看空市场",
+                "中立": "期货投资者多空看法相对均衡",
+                "较高": "投资者较为乐观，较为看多市场",
+                "极高": "投资者极度乐观，明显看多市场"}[z]
+        return ("升贴水率：股指期货升贴水率，反映了期货市场投资者对于市场的看法，"
+                "贴水（负值）代表谨慎和看空，升水（正值）代表高涨和看多。"
+                f"目前沪深 300 指数股指期货（10 日均、年化）升贴水率为 {sv}%，"
+                f"处于{s1}区间，说明{tail}。")
+    if k == "safe":
+        if z in ("极低", "较低"):
+            tail = "资金偏向避险，投资者较为谨慎"
+        elif z == "中立":
+            tail = "投资者认为当前可能正处在股债平衡位置"
+        else:
+            tail = "股票相对占优，投资者风险偏好较高"
+        return ("避险天堂：避险天堂指标反映过去一段时间股债回报率之差。"
+                f"在过去 20 个交易日中，沪深 300 回报率 − 国债 ETF 回报率 = {sv}%，"
+                f"该差值处在{s1}区间，说明{tail}。")
+    if k == "leverage":
+        lvl, mood = {"极低": ("很低", "趋于冰点"), "较低": ("偏低", "较为谨慎"),
+                     "中立": ("中性", "中性"), "较高": ("偏高", "偏热"),
+                     "极高": ("很高", "高涨")}[z]
+        return ("杠杆水平：融资买入占两市总成交之比，反映了场内投资者借钱炒股的热情和市场杠杆水平。"
+                f"目前融资买入总额占比为 {sv}%，处于{s1}区间，"
+                f"说明投资者场内杠杆水平{lvl}，情绪{mood}。")
+    return ""
+
+
 def fetch_sentiment(bond: dict) -> dict:
     """六大情绪指标 + 本地合成恐惧贪婪指数。
 
@@ -743,8 +825,15 @@ def fetch_sentiment(bond: dict) -> dict:
         except Exception as e:  # noqa: BLE001
             print(f"[warn] 两融: {str(e)[:80]}")
 
-    # 合成恐惧贪婪指数：以沪深300 交易日为骨架，各指标分位向前填充
+    # 统一的图例短名 + 自然语言解读（前端卡片直接用，不再自己拼句子）
+    for it in items:
+        it["leg"] = _LEG.get(it.get("key"), it.get("name"))
+        it["desc"] = _explain(it)
+
+    # 合成恐惧贪婪指数：以指数交易日为骨架，各指标分位向前填充
+    # 对照曲线用上证指数（原 App 同款；参考图里是「上证指数 3627.56」）
     sent = {"items": items, "asof": today.strftime("%Y-%m-%d"), "fg": [], "fg_latest": None,
+            "idx_name": "上证指数",
             "note": "本地合成口径：5 项指标的近一年分位等权平均，不含杠杆水平；非原 App 的专有算法，"
                     "数值不可直接对比。"}
     if fg and hs is not None and len(fg) >= 3:
@@ -755,9 +844,10 @@ def fetch_sentiment(bond: dict) -> dict:
                 s = s[~pd.Index(s.index).duplicated(keep="last")]
                 df[k] = s.reindex(df.index).ffill()
             df["fg"] = df[list(fg.keys())].mean(axis=1, skipna=True)
-            df["hs300"] = hs.set_index(hs["date"])["close"].reindex(df.index)
+            idx_src = sh if (sh is not None and len(sh)) else hs
+            df["idx"] = idx_src.set_index(idx_src["date"])["close"].reindex(df.index)
             d = df.dropna(subset=["fg"])
-            sent["fg"] = [[i, fnum(r["fg"], 1), fnum(r["hs300"], 1)] for i, r in d.iterrows()]
+            sent["fg"] = [[i, fnum(r["fg"], 1), fnum(r["idx"], 1)] for i, r in d.iterrows()]
             if len(d):
                 sent["fg_latest"] = fnum(d["fg"].iloc[-1], 1)
                 sent["fg_asof"] = d.index[-1]

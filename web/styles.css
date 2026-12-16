@@ -592,73 +592,62 @@ footer { text-align: center; color: #4b5563; font-size: 11px; padding: 14px 12px
 .tnetlegend .lidx::before { background: #9aa4b2; height: 2px; border-radius: 1px; vertical-align: 3px; }
 
 /* ------------------------------------------------------- 估值情绪 */
-/* 手机优先：全部单列。旧的「两列指标网格 + 三列估值行」在 390px 下名称被截断、
-   走势图不足 60px 宽，读不出形态，故整块重做。
-   统一的横向节奏是「名称 ｜ 走势 ｜ 数值」，与行情 App 的自选列表直觉一致。 */
+/* 手机优先：单列。恐惧贪婪一张大号双轴图，六大情绪指标每项一张独立卡片
+   （标题 + 区间 → 数据条 → 大图 → 解读文字），与参考版式一致。 */
 .vchart { display: block; width: 100%; height: auto; margin: 6px 0 0; }
 .vsp2 {
   display: block; width: 100%; height: 34px; margin: 3px 0 0;
   border-radius: 4px; overflow: hidden;
 }
 
-/* ---- 恐惧贪婪：大号数字 + 0~100 刻度条 ---- */
-.fghead { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
-.fgnum { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-.fgnum b {
-  font-size: 34px; line-height: 1; font-weight: 600;
+/* ---- 恐惧贪婪指数 ---- */
+.fgh { font-size: 16px !important; font-weight: 600; color: var(--fg) !important; margin: 0 0 6px !important; }
+.fgdate { font-size: 11px; color: #6e7681; margin: -4px 0 4px; }
+.fgleg {
+  display: flex; flex-wrap: wrap; gap: 6px 14px;
+  font-size: 12px; color: var(--mut); margin: 4px 0 2px;
+}
+.fgl { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.fgl i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.fgl.fg i { background: #f05a5a; }
+.fgl.idx i { background: #9aa4b2; width: 7px; height: 7px; }
+.fgl b {
+  color: var(--fg); font-size: 15px; font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
-.fgnum b.hot { color: var(--up); }
-.fgnum b.cold { color: var(--down); }
-.fgnum b.mid { color: var(--fg); }
-.fgnum i { font-style: normal; font-size: 13px; color: var(--mut); white-space: nowrap; }
-.fgside {
-  display: flex; flex-direction: column; align-items: flex-end; gap: 2px;
-  font-size: 11px; color: var(--mut); line-height: 1.3; white-space: nowrap;
-}
-.fgside b { color: var(--fg); font-weight: 500; font-variant-numeric: tabular-nums; }
-.vgauge { display: block; width: 100%; height: 14px; margin: 10px 0 0; }
-.fglab {
-  display: flex; justify-content: space-between;
-  font-size: 10px; color: #6e7681; margin-top: 3px;
-}
-.vlegend {
-  display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px;
-  font-size: 10.5px; color: var(--mut);
-}
-.vlegend span::before {
-  content: ''; display: inline-block; width: 10px; height: 2px;
-  border-radius: 1px; margin-right: 5px; vertical-align: 3px;
-}
-.vlegend .l1::before { background: #f05a5a; }
-.vlegend .l2::before { background: #9aa4b2; }
-.vlegend .l3::before {
-  background: #58a6ff; height: 8px; border-radius: 2px;
-  vertical-align: 0; opacity: .45;
-}
+.fgl em.up { color: var(--up); font-style: normal; font-size: 10px; }
+.fgl em.dn { color: var(--down); font-style: normal; font-size: 10px; }
+.fgl .vt { margin-left: 2px; }
+#fgRange { margin: 8px 0 6px; }
 
-/* ---- 情绪指标：每项一行 ---- */
-.vsrow { padding: 9px 0 10px; border-bottom: 1px solid var(--line); }
-.vsrow:last-of-type { border-bottom: 0; padding-bottom: 2px; }
-.vsline { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
-.vsname {
-  font-size: 13px; color: var(--fg); min-width: 0;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+/* ---- 六大情绪指标：每项一张卡 ---- */
+.sech { font-size: 14px; font-weight: 600; color: var(--fg); margin: 16px 2px 8px; }
+.sech small { font-size: 11px; font-weight: 400; color: var(--mut); margin-left: 2px; }
+.scard { margin-bottom: 10px; padding: 12px 14px 12px; }
+.sch { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.sch b { font-size: 15px; font-weight: 600; color: var(--fg); }
+.sch b small { font-size: 10px; font-weight: 400; color: #6e7681; margin-left: 2px; }
+.scz { font-size: 10.5px; color: var(--mut); white-space: nowrap; }
+.scz i { font-style: normal; color: #3d444d; margin: 0 3px; }
+.scb {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px;
+  margin: 8px 0 2px; padding: 6px 8px; border-radius: 6px;
+  background: #12171e; font-size: 11px; color: var(--mut);
 }
-.vsval {
-  font-size: 17px; font-weight: 600; white-space: nowrap;
+.scd { color: #6e7681; white-space: nowrap; }
+.sck { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.sck i {
+  width: 7px; height: 7px; border-radius: 50%; background: #f05a5a;
+  display: inline-block;
+}
+.sck.ma i { background: #58a6ff; }
+.sck b {
+  color: var(--fg); font-weight: 600; font-size: 12.5px;
   font-variant-numeric: tabular-nums;
 }
-.vsval em {
-  font-style: normal; font-size: 10px; color: var(--mut);
-  margin-left: 2px; font-weight: 400;
-}
-.vsmeta {
-  display: flex; align-items: center; gap: 8px;
-  margin-top: 3px; font-size: 10px; color: #6e7681;
-}
-.vsmeta span { font-variant-numeric: tabular-nums; }
-.vsmeta .vsdate { margin-left: auto; }
+.vsbig { display: block; width: 100%; height: auto; margin: 6px 0 0; }
+.sct { margin: 8px 0 0; font-size: 12.5px; line-height: 1.7; color: #b9c3ce; }
+.scs { margin: 4px 0 0; font-size: 10px; color: #6e7681; line-height: 1.5; }
 
 /* ---- 行业 / 宽基榜：名称 ｜ 走势 ｜ 分位 ---- */
 .ihead {
@@ -698,6 +687,22 @@ footer { text-align: center; color: #4b5563; font-size: 11px; padding: 14px 12px
 .vt.cheap, .vt.cold { background: #12261c; color: #4ade80; }
 .vt.rich, .vt.hot { background: #2a1a1c; color: #f87171; }
 .vt.mid { background: #22272e; color: #b9c3ce; }
+
+/* ---- PE 分位卡图例 ---- */
+.vlegend {
+  display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px;
+  font-size: 10.5px; color: var(--mut);
+}
+.vlegend span::before {
+  content: ''; display: inline-block; width: 10px; height: 2px;
+  border-radius: 1px; margin-right: 5px; vertical-align: 3px;
+}
+.vlegend .l1::before { background: #f05a5a; }
+.vlegend .l2::before { background: #9aa4b2; }
+.vlegend .l3::before {
+  background: #58a6ff; height: 8px; border-radius: 2px;
+  vertical-align: 0; opacity: .45;
+}
 
 .vseg { margin: 2px 0 8px; }
 
