@@ -38,6 +38,7 @@ import pathlib
 
 import pandas as pd
 
+import chipdist
 import clock
 
 # 各周期的 (key, 标签, 回看根数, 摆动识别窗口 k, 同价位聚类阈值 %, 最多档数)
@@ -98,7 +99,13 @@ def normalize(df: pd.DataFrame) -> pd.DataFrame:
         "high": pd.to_numeric(df[need["high"]], errors="coerce"),
         "low": pd.to_numeric(df[need["low"]], errors="coerce"),
         "close": pd.to_numeric(df[need["close"]], errors="coerce"),
-    }).dropna(subset=["date", "high", "low", "close"])
+    })
+    # 可选列：筹码分布要用成交量（以及有则优先用的换手率 / 成交额）。
+    # 缺列不能报错：不同数据源（新浪 / 东财兜底）字段本来就不一样。
+    for extra in ("volume", "amount", "turnover"):
+        if extra in low:
+            out[extra] = pd.to_numeric(df[low[extra]], errors="coerce")
+    out = out.dropna(subset=["date", "high", "low", "close"])
     return out.sort_values("date").reset_index(drop=True)
 
 
@@ -407,6 +414,13 @@ def analyze(name: str, code: str, daily: pd.DataFrame) -> dict:
     # 均线用**完整日线**算（MA60 / 年线在 120 根片段上算不出来）
     ma = ma_levels(df, close)
 
+    # 筹码分布（模型估算）：失败不能拖垮关键位整块
+    chips = None
+    try:
+        chips = chipdist.build(df, code)
+    except Exception as e:  # noqa: BLE001
+        print(f"[warn] {name} 筹码分布计算失败：{str(e)[:120]}")
+
     periods = []
     for kind, label, lookback, k, merge_pct, top in PERIODS:
         bars = to_bars(df, kind)
@@ -495,6 +509,7 @@ def analyze(name: str, code: str, daily: pd.DataFrame) -> dict:
         "close": round(close, 2),
         "pct": round((close / prev - 1) * 100, 2) if prev else None,
         "ma": ma,
+        "chips": chips,
         "periods": periods,
         "summary": summary,
     }

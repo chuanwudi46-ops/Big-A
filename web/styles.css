@@ -711,3 +711,29 @@ footer { text-align: center; color: #4b5563; font-size: 11px; padding: 14px 12px
 .vnote summary::-webkit-details-marker { color: #484f58; }
 .vnote[open] summary { margin-bottom: 6px; }
 .vnote p { margin: 3px 0; font-size: 11.5px; color: var(--mut); line-height: 1.55; }
+
+/* ---------------------------------------------------------------- 筹码分布（大盘） */
+.chip-wrap { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.chip-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 7px; }
+.chip-head b { font-size: 13px; font-weight: 600; color: var(--fg); }
+.chip-head em { font-style: normal; font-size: 10.5px; color: #6b7280; }
+.chip-kpi { display: grid; grid-template-columns: 1fr 1fr; gap: 7px 10px; margin-bottom: 8px; }
+.chip-kpi > div { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.chip-kpi span { font-size: 10.5px; color: #6b7280; }
+.chip-kpi b { font-size: 14px; font-weight: 600; color: var(--fg); line-height: 1.25; }
+.chip-kpi i { font-style: normal; font-size: 10.5px; color: var(--mut); line-height: 1.35; }
+.chip-svg { display: block; width: 100%; height: auto; margin: 0 0 4px; }
+.chip-svg .cp { fill: #f87171; opacity: .78; }        /* 现价下方：获利盘（红） */
+.chip-svg .ct { fill: #4ade80; opacity: .5; }         /* 现价上方：套牢盘（绿） */
+.chip-svg .cclose { stroke: #e5e7eb; stroke-width: 1; stroke-dasharray: 3 3; opacity: .85; }
+.chip-svg .cavg { stroke: #60a5fa; stroke-width: 1.2; }
+.chip-svg .cpk { fill: #fbbf24; stroke: #0e1116; stroke-width: .8; }
+.chip-svg text { fill: #6b7280; font-size: 9px; font-family: inherit; }
+.chip-leg { display: flex; flex-wrap: wrap; gap: 3px 12px; margin: 0 0 7px; font-size: 10.5px; color: var(--mut); }
+.chip-leg span { display: inline-flex; align-items: center; gap: 4px; }
+.chip-leg i { display: inline-block; width: 11px; height: 0; border-top: 2px solid transparent; }
+.chip-leg .lclose { border-color: #e5e7eb; border-top-style: dashed; }
+.chip-leg .lavg { border-color: #60a5fa; }
+.chip-leg .lpk { width: 7px; height: 7px; border: 0; border-radius: 50%; background: #fbbf24; }
+.chip-txt { margin: 4px 0 0; font-size: 11.5px; color: #c9d1d9; line-height: 1.65; }
+.chip-src { margin: 6px 0 0; font-size: 10.5px; color: #6b7280; line-height: 1.6; }

@@ -463,6 +463,98 @@ function maRows(ma) {
   </div>`;
 }
 
+/* ---- 筹码分布（模型估算）----
+   数据来自 levels.json 的 indices[i].chips。前端只负责画：横向分布 + 现价/成本线
+   + 峰标记；所有阈值与措辞由后端按「近 3 年自身滚动分位」生成，前端不做二次解读。
+   上下颜色按 A 股习惯：现价下方（获利盘）红，上方（套牢盘）绿。 */
+function chipPctlTxt(v, prefix = '近3年 ') {
+  return v == null ? '样本不足' : `${prefix}${Math.round(v)} 分位`;
+}
+
+function chipCard(c) {
+  if (!c || !c.dist || !Array.isArray(c.dist.w) || !c.dist.w.length) return '';
+  const d = c.dist, w = d.w, n0 = w.length;
+  // 裁掉两端权重 < 0.05% 的空档，让分布撑满绘图区（否则两端大片空白）
+  let a = 0, b = n0 - 1;
+  const THR = 0.0005;
+  while (a < b && w[a] < THR) a++;
+  while (b > a && w[b] < THR) b--;
+  a = Math.max(0, a - 1); b = Math.min(n0 - 1, b + 1);
+  const rows = w.slice(a, b + 1), n = rows.length;
+  const maxW = Math.max(...rows, 1e-9);
+  const W = 340, H = Math.max(118, Math.min(228, n * 4 + 22));
+  const ml = 42, mr = 8, mt = 8, mb = 8;
+  const pw = W - ml - mr, ph = H - mt - mb;
+  const pLo = d.lo + d.bw * a, pHi = d.lo + d.bw * (b + 1);
+  const yOf = (p) => mt + (1 - (p - pLo) / (pHi - pLo)) * ph;
+
+  const bars = rows.map((v, i) => {
+    const price = d.lo + d.bw * (a + i + 0.5);
+    const rowH = ph / n;
+    const bh = Math.max(1, rowH - 0.6);
+    const y = mt + ph - (i + 1) * rowH + (rowH - bh) / 2;
+    const bwPix = Math.max(0.8, (v / maxW) * pw);
+    const cls = price <= d.close ? 'cp' : 'ct';
+    return `<rect class="${cls}" x="${ml}" y="${y.toFixed(1)}" width="${bwPix.toFixed(1)}" height="${bh.toFixed(1)}" rx="0.6"/>`;
+  }).join('');
+
+  const line = (p, cls) => (p >= pLo && p <= pHi)
+    ? `<line class="${cls}" x1="${ml}" x2="${ml + pw}" y1="${yOf(p).toFixed(1)}" y2="${yOf(p).toFixed(1)}"/>`
+    : '';
+  const ticks = [pHi, (pHi + pLo) / 2, pLo].map((p) =>
+    `<text x="${ml - 4}" y="${(yOf(p) + 3).toFixed(1)}" text-anchor="end">${p.toFixed(0)}</text>`).join('');
+  const pkMarks = (c.peaks || []).map((pk) => {
+    const idx = Math.round((pk.price - d.lo) / d.bw) - a;
+    if (idx < 0 || idx >= n) return '';
+    const cx = ml + Math.max(0, (rows[idx] / maxW) * pw);
+    const cy = yOf(pk.price);
+    return `<circle class="cpk" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="2.6"/>`;
+  }).join('');
+
+  const svg = `<svg class="chip-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="筹码分布">
+    <g class="caxis">${ticks}</g>${bars}${line(d.close, 'cclose')}${line(d.avg, 'cavg')}${pkMarks}
+  </svg>`;
+
+  const pr = Number(c.profit_ratio);
+  const gap = Number(c.avg_gap_pct), gatr = Number(c.avg_gap_atr);
+  const lo90 = (c.band90 || [])[0], hi90 = (c.band90 || [])[1];
+  const main = c.main_peak;
+  const side = (p) => (p.side === 'at' ? '现价附近'
+    : `${p.dist_atr >= 0 ? '+' : ''}${Number(p.dist_atr).toFixed(1)}×ATR`);
+  const mainSub = main ? `${side(main)} · 峰区 ${Number(main.share).toFixed(0)}%` : '—';
+
+  const kpi = `<div class="chip-kpi">
+    <div><span>获利盘</span><b>${pr.toFixed(1)}%</b><i>${chipPctlTxt(c.profit_pctl)}</i></div>
+    <div><span>加权平均成本</span><b>${Number(c.avg_cost).toFixed(2)}</b>
+      <i>偏离 ${gap >= 0 ? '+' : ''}${gap.toFixed(2)}%（${gatr >= 0 ? '+' : ''}${gatr.toFixed(2)}×ATR）</i></div>
+    <div><span>90% 成本区间</span><b>${Number(lo90).toFixed(0)}–${Number(hi90).toFixed(0)}</b>
+      <i>带宽 ${Number(c.width_rel).toFixed(1)}% · ${chipPctlTxt(c.conc_pctl)}</i></div>
+    <div><span>主峰</span><b>${main ? Number(main.price).toFixed(0) : '—'}</b><i>${mainSub}</i></div>
+  </div>`;
+
+  const leg = `<p class="chip-leg">
+    <span><i class="lclose"></i>现价 ${Number(d.close).toFixed(2)}</span>
+    <span><i class="lavg"></i>加权平均成本 ${Number(d.avg).toFixed(2)}</span>
+    ${main ? `<span><i class="lpk"></i>主峰 ${Number(main.price).toFixed(0)}</span>` : ''}
+  </p>`;
+
+  const trTxt = c.tr_mode === 'actual'
+    ? '换手率取日线 turnover（实际值）'
+    : `换手率用代理（${c.tr_mode}；该指数日线缺 turnover 字段时）`;
+  const src = `口径：成交量按当日 [最低, 最高] 做三角分布摊入分箱（宽 ATR20/10），`
+    + `旧筹码按换手率衰减做凸组合（Σw≡1，成交量加权，不是成交额）；${trTxt}。`
+    + `峰：高斯平滑 σ=1 箱、两峰间距 ≥ max(1×ATR20, 2%)、取峰区占比前三。`
+    + `有效记忆约 1~3 个月，500 日窗口只作截断；分位为近 3 年自身历史滚动分位（${c.pctl_bars} 个交易日）。`
+    + `以上是描述统计，不是买卖信号。`;
+
+  return `<div class="chip-wrap">
+    <div class="chip-head"><b>筹码分布</b><em>模型估算 · 成交量加权 · ${c.asof}</em></div>
+    ${kpi}${svg}${leg}
+    <p class="chip-txt">${c.text || ''}</p>
+    <p class="chip-src">${src}</p>
+  </div>`;
+}
+
 function renderLevels(lv, sel = 0) {
   if (!lv || !lv.indices || !lv.indices.length) return '';
   const i = Math.min(Math.max(sel, 0), lv.indices.length - 1);
@@ -495,6 +587,7 @@ function renderLevels(lv, sel = 0) {
       <em class="${(I.pct ?? 0) >= 0 ? 'up' : 'dn'}">${fmtPct(I.pct)}</em>
       <span class="lv-date">${I.date}</span></p>
     ${maRows(I.ma)}
+    ${chipCard(I.chips)}
     <p class="lv-cap">摆动前高 / 前低（静态价格记忆，不会随行情移动）</p>
     <div class="lv-grid">
       <div class="lv-row lv-th"><b></b><span>压力位</span><span>支撑位</span></div>

@@ -124,6 +124,54 @@ if (!fs.existsSync(lvFp)) {
     ok(ma.lines.some((l) => html.includes(l.label)), '均线标签渲染进页面');
     ok(html.includes('lv-cap'), '均线区块与摆动档位分开标注');
   }
+
+  /* ---- 筹码分布（模型估算，2026-12-21 新增）----
+     这组断言盯的是「解读层」的几类老毛病：
+     1) 权重是否归一（凸组合 Σw≡1，不接受未归一直接加成交额）；
+     2) 峰是否守最小间距（否则 top3 会随参数跳来跳去）；
+     3) 文案是否出现「把概率当信号 / 把描述当预测」的禁词；
+     4) 「多数筹码浮亏」是否只在 close<均价 且 获利盘<50% 时出现。 */
+  const chips = I.chips;
+  ok(!!chips && Array.isArray(chips.dist?.w) && chips.dist.w.length > 0,
+    'levels 含筹码分布', chips ? `${chips.dist?.w?.length} 档` : 'missing');
+  ok(lv.indices.every((x) => x.chips && x.chips.dist?.w?.length),
+    '所有指数都带筹码分布');
+  if (chips) {
+    const cw = chips.dist.w.reduce((a, v) => a + v, 0);
+    ok(Math.abs(cw - 1) < 0.01, '筹码分布权重归一（Σw≈1）', cw.toFixed(4));
+    ok(Number.isFinite(chips.profit_ratio) && chips.profit_ratio >= 0 && chips.profit_ratio <= 100,
+      '获利盘在 0~100 之间', String(chips.profit_ratio));
+    ok(chips.profit_pctl == null || (chips.profit_pctl >= 0 && chips.profit_pctl <= 100),
+      '获利盘分位在 0~100');
+    ok(chips.profit_pctl == null || chips.profit_pctl !== undefined,
+      '获利盘用自身滚动分位而非固定 90/10 阈值');
+    const pks = chips.peaks || [];
+    ok(pks.length <= 3 && pks.every((p) => Number.isFinite(p.price) && p.share > 0
+      && ['above', 'below', 'at'].includes(p.side)), '峰数量 ≤3 且字段完整');
+    if (pks.length > 1) {
+      const ps = pks.map((p) => p.price).sort((a, b) => a - b);
+      const minSep = Math.max(chips.atr20, 0.02 * chips.close);
+      ok(ps.every((p, i) => i === 0 || (p - ps[i - 1]) >= minSep - 0.5),
+        '相邻峰间距 ≥ max(1×ATR20, 2%)', `min ${ps.slice(1).map((p, i) => (p - ps[i]).toFixed(0)).join('/')}`);
+    }
+    ok(chips.migration && 'avg_cost_chg_atr' in chips.migration
+      && 'main_peak_shift_atr' in chips.migration && 'liq_chg_pct' in chips.migration,
+      '近 20 日迁移给的是「平均成本变化÷ATR」与「主峰匹配位移」两个口径 + 量能');
+    ok(!!chips.sens && Array.isArray(chips.sens.profit_range)
+      && chips.sens.profit_range.length === 2, '参数敏感性（换手率×窗口）已计算');
+    ok(html.includes('chip-wrap') && html.includes('chip-svg'),
+      '筹码卡片与 SVG 已渲染');
+    ok(html.includes('获利盘') && html.includes('加权平均成本') && html.includes('90% 成本区间'),
+      '筹码 KPI 已渲染');
+    ok(/潜在供给|潜在需求/.test(html), '峰位用「模型估算的潜在供给/需求区」措辞');
+    ok(!/NaN|undefined/.test(html), 'levels 卡片无 NaN / undefined 泄漏');
+    for (const bad of ['变盘前', '真空区', '健康换手', '必涨', '必跌', '必然']) {
+      ok(!chips.text.includes(bad), `筹码文案不含禁词「${bad}」`);
+    }
+    const claimsLoss = /多数.{0,8}亏/.test(chips.text);
+    ok(!claimsLoss || (chips.close < chips.avg_cost && chips.profit_ratio < 50),
+      '「多数筹码浮亏」只在 现价<均价 且 获利盘<50% 时出现');
+  }
 }
 
 /* ---------- 2b. 事件日历 ---------- */

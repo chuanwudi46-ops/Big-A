@@ -45,11 +45,21 @@ SKIP_PREFIX = ("web/data",)
 
 
 def token() -> str:
-    """从 Windows 凭据管理器（GCM）取出 GitHub token"""
+    """优先读环境变量 GH_TOKEN，其次从 Windows 凭据管理器（GCM）取 token"""
+    import os
+    env = os.environ.get("GH_TOKEN", "").strip()
+    if env:
+        return env
+    import os
+    # 本机环境常带 HTTP(S)_PROXY 指向一个连不到 github.com 的代理：git 会用它
+    # 去访问导致 502 / 连接被关闭，取不到凭据。给子进程剥掉代理变量即可命中
+    # 凭据管理器里的缓存（GCM 能离线返回）。
+    env = {k: v for k, v in os.environ.items()
+           if k.lower() not in ("http_proxy", "https_proxy", "all_proxy")}
     p = subprocess.run(
         ["git", "-c", "credential.helper=manager", "credential", "fill"],
         cwd=ROOT, input="protocol=https\nhost=github.com\n\n",
-        capture_output=True, text=True, check=True)
+        capture_output=True, text=True, check=True, env=env)
     for line in p.stdout.splitlines():
         if line.startswith("password="):
             return line.split("=", 1)[1]
